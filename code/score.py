@@ -35,13 +35,13 @@ def inputs(q, seed, m, n, r, k, D):
     if m == "now": z = np.array(z[:, :, 0], float); return plus(*squash(zt[:, 0], z[i, j], z[:, NA:], k=k))
     L = np.load(f"{RUN}/look_{q}_s{seed}.npz"); after = zt[:, 1:].reshape(-1, 2 * DW)
     if m == "ahead_nomem": a = L["ahead|0"].astype(float); return squash(after, a[i, j], a[:, NA:], k=k)
-    l, u = L[f"ahead|{n}|{r}|l"].astype(float), L[f"ahead|{n}|{r}|q"].astype(float); seen = np.array(z[:, :NA, 1:], float).reshape(S, NA, 2 * DW)[i, j]             # seen: the real later pictures of the local attempts
+    l, u, v = L[f"ahead|{n}|{r}|l"].astype(float), L[f"ahead|{n}|{r}|q"].astype(float), L[f"ahead|{n}|{r}|q"].astype(float) + L[f"miss|{n}|{r}"]; seen = np.array(z[:, :NA, 1:], float).reshape(S, NA, 2 * DW)[i, j]             # seen: the real later pictures of the local attempts
     if m == "ahead": return squash(after, l, u, k=k)
     if m == "ahead_end": return squash(after[:, DW:], l[..., DW:], u[..., DW:], k=k)
     if m == "ahead_plan": return plus(*squash(after, l, u, k=k))
-    if m == "ahead_seen": return squash(after, seen, u, k=k)                                                                                                    # learn what failing looks like from the real later pictures, then read the forecast
-    if m == "ahead_seen_end": return squash(after[:, DW:], seen[..., DW:], u[..., DW:], k=k)
-    if m == "ahead_seen_dino": return squash(after[:, DW + 64:], seen[..., DW + 64:], u[..., DW + 64:], k=k)                                                    # the same with the DINOv2 half of the last picture only
+    if m == "ahead_seen": return squash(after, seen, v, k=k)                                                                                                    # learn what failing looks like from the real later pictures, then read the forecast
+    if m == "ahead_seen_end": return squash(after[:, DW:], seen[..., DW:], v[..., DW:], k=k)
+    if m == "ahead_seen_dino": return squash(after[:, DW + 64:], seen[..., DW + 64:], v[..., DW + 64:], k=k)                                                    # the same with the DINOv2 half of the last picture only
     raise KeyError(m)
 
 

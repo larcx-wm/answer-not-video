@@ -2,12 +2,11 @@
 
 eye      the world model's own eye, from pictures only, no labels
 pixels   the direct rival's own eye, trained on the other sites' labels. It also learns to tell failed from held on the later pictures, because its memory has to
-         read those too. source = a or b: trained on that half of the sites only
-codes    codes of every picture of one split. source = z_<split> (the world model: its own eye and DINOv2) or x_<split>, xa_<split>, xb_<split> (the direct network's eye)
+         read those too.
+codes    codes of every picture of one split. source = z_<split> (the world model: its own eye and DINOv2) or x_<split> (the direct network's eye)
 memory   the site memory and the forecast that uses it, on the fixed codes, no labels. source = nothing, or a or b for one half of the sites
 direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's code), both, hand (exact measurements), or
-         wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast. An eye that has learned the labels of a site makes that site
-         look too easy, so ownxa, ownxb, bothxa and bothxb use an eye trained on one half and learn from the other half. look.py averages the pair.
+         wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast.
 head     turns the forecast into odds with the other sites' labels. The world model stays fixed.
 autoeye  the rival "label the logs yourself" with an eye of its own. The seed is not used; source = the split
 
@@ -43,7 +42,7 @@ def remember(n, some=None):
 def codes_of(q, src, tag):
     """What a network sees: attempts x (before, after closing, end) x numbers. For the training sites there is a first axis with VIEWS versions."""
     if src == "hand": a = np.load(f"{RUN}/{q}.npz")["hand"][:, :, None]; return a[None] if q == "train" else a
-    eyes = dict(own="x", wm="z", wmf="z", both="x z", ownxa="xa", ownxb="xb", bothxa="xa z", bothxb="xb z")[src]; return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in eyes.split()], -1)
+    eyes = dict(own="x", wm="z", wmf="z", both="x z")[src]; return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in eyes.split()], -1)
 
 
 def load_world(tag):
@@ -104,17 +103,17 @@ def eye(n):
 
 
 def pixels(n):
-    I = pictures("train").reshape(-1, 3, 64, 64, 3); pool = np.flatnonzero(np.repeat(half_of(src) if src else np.ones(len(Y), bool), Y.shape[1])); n = n // 2 if src else n; V = np.array(pictures("practice")[:, :NV:5, 0]).reshape(-1, 64, 64, 3); p, y, pv, yv = P.flatten(0, 1), Y.flatten(), PV[:, ::5].flatten(0, 1), YV[:, ::5].flatten()
-    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}{src}.pt")
+    I = pictures("train").reshape(-1, 3, 64, 64, 3); V = np.array(pictures("practice")[:, :NV:5, 0]).reshape(-1, 64, 64, 3); p, y, pv, yv = P.flatten(0, 1), Y.flatten(), PV[:, ::5].flatten(0, 1), YV[:, ::5].flatten()
+    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}.pt")
     for it in range(1, n + 1):                             # 768 pictures a step, like the world model's eye: 512 before the grab, 256 after it
-        i, k = pool[np.random.randint(len(pool), size=2 * B)], pool[np.random.randint(len(pool), size=B)]; h = np.arange(B) % 2; z = e(coloured(shifted(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)]))))
+        i, k = np.random.randint(len(I), size=2 * B), np.random.randint(len(I), size=B); h = np.arange(B) % 2; z = e(coloured(shifted(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)]))))
         loss = bce(f(z[:2 * B], p[i], none(2 * B))[:, 0], y[i]) + .5 * bce(g(z[2 * B:])[np.arange(B), h], y[k]); step(loss, ps, o, sch)
         if it % 250 == 0 or it == n:
             e.eval(); f.eval(); odds = lambda J, q: torch.cat([f(e(torch.from_numpy(a).to(dev)), b, none(len(b)))[:, 0] for a, b in zip(np.array_split(J, 8), q.tensor_split(8))]).sigmoid()
             with torch.no_grad(): v = ((odds(V, pv) - yv) ** 2).mean().item()
             best(v, it, lambda: dict(eye=e.state_dict(), f=f.state_dict()))
             if it % 500 == 0 or it == n:
-                j = pool[::38]
+                j = np.arange(0, len(I), 38)
                 with torch.no_grad(): t = ((odds(I[j, 0], p[j]) - y[j]) ** 2).mean().item()
                 log(it, f"Brier on training pictures {t:.4f}, on practice sites {v:.4f} (best {best.v:.4f} at {best.at})")
             e.train(); f.train()
@@ -135,7 +134,7 @@ def memory():
 
 def direct():
     Z, ZV = T(codes_of("train", src, tag)), T(codes_of("practice", src, tag)[:, :NV]); ST = len(Y); lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); layers = int(os.environ.get("LAYERS", 3)); fc = Forecaster(seed, ST) if src == "wmf" else None
-    q = np.random.default_rng(5 + seed).permutation(ST)[:lab]; q = q[~half_of(src[-1])[q]] if src[-2:] in ("xa", "xb") else q; q = torch.from_numpy(np.sort(q)).to(dev); best = Best(f"{RUN}/direct_{name}.pt")                       # an eye of one half goes with the labels of the other half
+    q = np.random.default_rng(5 + seed).permutation(ST)[:lab]; q = torch.from_numpy(np.sort(q)).to(dev); best = Best(f"{RUN}/direct_{name}.pt")
     m, s = Z[:, q].mean((0, 1, 2)), Z[:, q].std((0, 1, 2)) + 1e-3; am, sd = (m[1:].flatten(), s[1:].flatten()) if fc else (None, None)
     for n in lengths("direct"):
         again(n); d = Direct(Z.shape[-1], src != "hand", 2 * DW if fc else 0, layers).to(dev); again(n + 1); ps, o, sch = adam(d.parameters(), 5e-4, n)                                                   # the same random numbers for every source, so wm and wmf see the same batches
@@ -178,10 +177,10 @@ def dino_codes(q):
 
 
 def codes(src):
-    name, q = src.split("_"); s = torch.load(f"{RUN}/{'eye' if name == 'z' else 'pixels'}_{tag}{name[1:]}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s)); views = VIEWS if q == "train" else 1; o = []; n = len(pictures(q)); a = in_a(seed, n); skip = {"xa": a, "xb": ~a}.get(name, a & False) if q == "train" else np.zeros(n, bool)      # an eye of one half is never used on its own sites
+    name, q = src.split("_"); s = torch.load(f"{RUN}/{'eye' if name == 'z' else 'pixels'}_{tag}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s)); views = VIEWS if q == "train" else 1; o = [];
     with torch.no_grad():
         for v in range(views):                             # version 0 is the real picture; the others change a whole site at once, as if it were another site
-            o.append(np.stack([np.zeros((len(site), 3, DZ), np.float32) if skip[i] else torch.cat([e(b) for b in (lambda x: coloured(shifted(x, len(x)), len(x)) if v else x)(torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev)).split(600)]).view(-1, 3, DZ).cpu().numpy() for i, site in enumerate(pictures(q))]))
+            o.append(np.stack([torch.cat([e(b) for b in (lambda x: coloured(shifted(x, len(x)), len(x)) if v else x)(torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev)).split(600)]).view(-1, 3, DZ).cpu().numpy() for site in pictures(q)]))
     o = np.stack(o)
     if name == "z": d = dino_codes(q); o = np.concatenate([o, d[np.arange(views) % len(d)] if q == "train" else d[None]], -1)
     np.save(f"{RUN}/{name}_{q}_{tag}.npy", o if q == "train" else o[0]); log(src, "saved", o.shape)
@@ -205,7 +204,7 @@ def again(n): torch.manual_seed(100000 * (seed + 1) + n); np.random.seed(100000 
 
 
 if __name__ == "__main__":
-    stage = sys.argv[1]; src = sys.argv[3] if len(sys.argv) > 3 else ""; seed = int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[{stage} {tag} {src}] {time.time() - t0:5.0f}s", *a, flush=True); again(10 * ["eye", "memory", "pixels", "direct", "head", "codes", "autoeye"].index(stage) + 5 * (src[:1] == "b"))
+    stage = sys.argv[1]; src = sys.argv[3] if len(sys.argv) > 3 else ""; seed = int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[{stage} {tag} {src}] {time.time() - t0:5.0f}s", *a, flush=True); again(10 * ["eye", "memory", "pixels", "direct", "head", "codes", "autoeye"].index(stage) )
     if stage == "codes": codes(src); sys.exit()
     D, V = np.load(f"{RUN}/train.npz"), np.load(f"{RUN}/practice.npz"); NV = int(V["NA"]); P, Y, PV, YV = plan_in(T(D["plan"])), T(D["fail"]), plan_in(T(V["plan"][:, :NV])), T(V["fail"])
     if stage in STEPS: dict(eye=eye, pixels=pixels, autoeye=autoeye)[stage](int(os.environ.get("STEPS", STEPS[stage])))

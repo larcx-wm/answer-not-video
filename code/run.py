@@ -11,16 +11,12 @@ if what == "train":
     for k in range(PARTS): job(f"dino_all_train_{k}", f"dino.py train all {k} {PARTS}")
     job("dino_all_practice", "dino.py practice all"); dino = [f"dino_all_train_{k}" for k in range(PARTS)] + ["dino_all_practice"]
     for s in (0, 1, 2): job(f"eye_{s}", f"train.py eye {s}")
+    for s in (0, 1, 2): job(f"pixels_{s}", f"train.py pixels {s}")
     for s in (0, 1, 2):
-        for h in "ab": job(f"pixels_{s}{h}", f"train.py pixels {s} {h}")
-    for s in (0, 1, 2):
-        for q in ("train", "practice"):
-            job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}", *dino)
-            for h in "ab": job(f"x{h}_{q}_{s}", f"train.py codes {s} x{h}_{q}", f"pixels_{s}{h}")
-        z = (f"z_train_{s}", f"z_practice_{s}"); x = {h: (f"x{h}_train_{s}", f"x{h}_practice_{s}") for h in "ab"}; m = [f"memory_{s}{h}" for h in ("", "a", "b")]
+        for q in ("train", "practice"): job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}", *dino); job(f"x_{q}_{s}", f"train.py codes {s} x_{q}", f"pixels_{s}")
+        z, x, m = [f"z_train_{s}", f"z_practice_{s}"], [f"x_train_{s}", f"x_practice_{s}"], [f"memory_{s}{h}" for h in ("", "a", "b")]
         for h in ("", "a", "b"): job(f"memory_{s}{h}", f"train.py memory {s} {h}", *z)
-        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand")
-        for h in "ab": job(f"ownx{h}_{s}", f"train.py direct {s} ownx{h}", *x[h]); job(f"bothx{h}_{s}", f"train.py direct {s} bothx{h}", *x[h], *z)
+        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand"); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"both_{s}", f"train.py direct {s} both", *x, *z)
     job("dino_train", "dino.py train"); job("dino_practice", "dino.py practice")
 else:
     new = what != "practice"                               # the practice codes were already made in the training step
@@ -28,7 +24,7 @@ else:
     for s in (0, 1, 2):
         codes = []
         if new:
-            for c in ("z", "xa", "xb"): job(f"{c}_{what}_{s}", f"train.py codes {s} {c}_{what}", f"dino_all_{what}"); codes.append(f"{c}_{what}_{s}")
+            for c in "zx": job(f"{c}_{what}_{s}", f"train.py codes {s} {c}_{what}", f"dino_all_{what}"); codes.append(f"{c}_{what}_{s}")
         job(f"look_{what}_{s}", f"look.py {what} {s}", *codes); job(f"auto_{what}_{s}", f"auto.py {what} {s}", f"look_{what}_{s}")
     job(f"autoeye_{what}", f"train.py autoeye 0 {what}", f"auto_{what}_0"); job(f"auto_own_{what}", f"auto.py {what} 0 own", f"autoeye_{what}")
     job(f"engineer_{what}", f"engineer.py {what}", *([f"z_{what}_{s}" for s in (0, 1, 2)] if new else []))
