@@ -25,9 +25,10 @@ class Coded(nn.Module):
     def forward(s, x, e): return s.f(torch.cat([x, e], -1))[..., 0]
 
 
-def bayes(X, XQ, name, true=None, prior=None, fits=3, steps=2500, pull=.01):
+LEN = dict(site=2500, site_aim=2500, site_dials=2500, site_z=2500)                          # numbers of training steps, picked on the practice sites
+def bayes(X, XQ, name, true=None, prior=None, fits=3, pull=.01):
     """X: training sites x attempts x numbers. XQ(n, r) -> measurements of the split. Averages the odds over the site codes that fit the local labels."""
-    m, s = X.reshape(-1, X.shape[-1]).mean(0), X.reshape(-1, X.shape[-1]).std(0) + 1e-6; Xt = T((X - m) / s).flatten(0, 1); site = torch.arange(ST).repeat_interleave(X.shape[1]); yt = T(np.tile(Yt, (1, X.shape[1] // NT))).flatten(); acc = {}
+    m, s = X.reshape(-1, X.shape[-1]).mean(0), X.reshape(-1, X.shape[-1]).std(0) + 1e-6; Xt = T((X - m) / s).flatten(0, 1); site = torch.arange(ST).repeat_interleave(X.shape[1]); yt = T(np.tile(Yt, (1, X.shape[1] // NT))).flatten(); acc = {}; steps = int(os.environ.get("BAYES", LEN[name.split("_s")[0] if name.startswith("site_z") else name]))
     for fit in range(fits):
         torch.manual_seed(100 * fit + 1); E = nn.Parameter(.1 * torch.randn(ST, 3)) if true is None else T(true); f = Coded(X.shape[-1], E.shape[1]); ps = [*f.parameters()] + ([E] if true is None else []); o = torch.optim.AdamW([dict(params=f.parameters(), weight_decay=.01)] + ([dict(params=[E], weight_decay=0, lr=1e-2)] if true is None else []), 2e-3); sch = torch.optim.lr_scheduler.CosineAnnealingLR(o, steps)
         for _ in range(steps):

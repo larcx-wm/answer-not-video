@@ -29,6 +29,7 @@ class Marks:
         return dict(floor=float(floor), brier=t, share={m: [(a - x) / (a - floor) for a, x in zip(t["rate"], v)] for m, v in t.items()})
 
 
+TWIN = dict(direct_wmf="direct_wm", direct_ownf="direct_own")                                 # the same network without the forecast
 def worst(*states): return "pass" if all(x == "pass" for x in states) else "no useful gain" if "no useful gain" in states else "unclear"
 def all_marks(path):
     M = Marks(path); w = lambda g, n, u="A": M.ch[f"pick|{u}|{g}|{n}"]; r = {}
@@ -36,15 +37,18 @@ def all_marks(path):
     r["2 honest"] = [M.honest(w("world", 50), 50)]
     r["3 lasts"] = [M.beats(w("world", 100), w("rival", 100), 100)]
     r["4 beats an engineer with only local attempts"] = [M.beats(w("world", 50), b, 50) for b in ("hand", "rate")]
-    r["5 the forecast helps"] = [M.beats("direct_wmf", b, 50) for b in dict.fromkeys([w("direct", 50), "direct_wm"])]
+    f = w("fused", 50); twin = TWIN[f]; r["5 the forecast helps"] = [M.beats(f, b, 50) for b in dict.fromkeys([twin, w("direct", 50)])]
     r["6 a new question"] = [M.beats(w("world", 50, "B"), w("rival", 50, "B"), 50, "B")]
     r["lead at 250"] = [M.beats(w("world", 250), w("rival", 250), 250)]
     r["not a mark: small classifiers only"] = [M.beats(w("world", n), w("small", n), n) for n in (50, 100, 250)]
+    r["not a mark: rivals that answer without any part of the world model"] = [M.beats(w("world", n), w("plain", n), n) for n in (50, 100, 250)]
+    r["not a mark: the forecast on top of an otherwise identical network"] = [M.beats(a, b, n) for a, b in TWIN.items() for n in (50, 100, 250)]
+    r["not a mark: the direct network's eye against the world model's code"] = [M.beats("direct_own", "direct_wm", n) for n in (50, 100, 250)]
     r["not a mark: engineer with the logs"] = [M.beats(w("world", n), w("engineer", n), n) for n in (50, 100, 250)] + [M.beats(w("reader", n), w("engineer", n), n) for n in (50, 100, 250)]
     r["not a mark: the same trick with and without the forecast"] = [M.beats("auto_ahead", "auto_mem", n) for n in (50, 100, 250)]
     r["not a mark: exact measurements"] = [M.beats(w("world", n), "hand", n) for n in (100, 250)]
     r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats("ahead", "ahead_nomem", 50)]
-    r["not a mark: honesty of others"] = [M.honest(m, 50) for m in dict.fromkeys([w("rival", 50), w("direct", 50), "direct_wmf", "hand", w("engineer", 50), "rate"])]
+    r["not a mark: honesty of others"] = [M.honest(m, 50) for m in dict.fromkeys([w("rival", 50), w("direct", 50), w("fused", 50), "hand", w("engineer", 50), "rate"])]
     return M, r
 
 
@@ -56,16 +60,25 @@ def verdict(r, physics, looks, real):
     return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == "pass" and real != "disagrees" else "mixed"
 
 
+SAYS = {"pass": "better by enough", "unclear": "not shown to be better by enough", "no useful gain": "no useful gain"}
+def told(what, x): return f"{what}: {'worse' if x['worse'] else SAYS[x['state']]} ({x['a']} against {x['b']}, {x['n']} attempts: {x['gain']:+.4f} [{x['low']:+.4f}, {x['high']:+.4f}])."
 def final(round1, physics, looks, real):
-    R = [all_marks(p) for p in (round1, physics, looks)]; real = json.load(open(real))["decides"]["state"]
+    R = [all_marks(p) for p in (round1, physics, looks)]; d = json.load(open(real))["decides"]; real = d["state"]
     if any(M.seeds != [0, 1, 2] for M, _ in R): sys.exit("a raw file does not hold exactly the 3 trained models")
     if len({json.dumps(M.ch, sort_keys=True) for M, _ in R}) > 1: sys.exit("the raw files were not made with the same choices")
     if real not in REAL: sys.exit("unknown state of round 2b")
-    r = R[0][1]; ph, lo = (state(x["1 useful"]) for _, x in R[1:]); say = []
+    r = R[0][1]; ph, lo = (state(x["1 useful"]) for _, x in R[1:]); at = lambda k, n=50: next(x for x in r[k] if x["n"] == n); why = []
+    if state(r["1 useful"]) != "pass": why.append("mark 1 was not passed" + (", but the gain is unclear and not shown to be useless" if state(r["1 useful"]) == "unclear" else ""))
+    if state(r["2 honest"]) != "pass": why.append("mark 2 was missed")
+    if state(r["lead at 250"]) == "no useful gain": why.append("no useful gain is left at 250 attempts")
+    if ph == lo == "no useful gain": why.append("no useful gain on either set of sites outside the training range")
+    say = [told("Against the best ordinary method with only local labels", at("1 useful")), told("Against small classifiers on the local attempts only", at("not a mark: small classifiers only")), told("Against rivals that answer without any part of the world model", at("not a mark: rivals that answer without any part of the world model")),
+           told("'Label the logs yourself' with the forecast against the same without it", at("not a mark: the same trick with and without the forecast")), told("With everyone's labels, the forecast added to an otherwise identical network", r["5 the forecast helps"][0])]
     if state(r["5 the forecast helps"]) != "pass": say.append("An ordinary network with the same logs was not shown to be worse.")
     if any(x["worse"] for x in r["not a mark: engineer with the logs"] if x["n"] == 50): say.append("An engineer with the logs was better.")
     if real != "agrees": say.append("On real robots the forecast was not shown to help.")
-    return dict(verdict=verdict(r, ph, lo, real), physics=ph, looks=lo, honest_physics=state(R[1][1]["2 honest"]), honest_looks=state(R[2][1]["2 honest"]), real=real, say=say)
+    elif d["note"]: say.append("On real robots the forecast helps the network, but it was not shown to beat a table of policy averages.")
+    v = verdict(r, ph, lo, real); return dict(verdict=v, why=why if v == "fails" else [], physics=ph, looks=lo, honest_physics=state(R[1][1]["2 honest"]), honest_looks=state(R[2][1]["2 honest"]), real=real, say=say)
 
 
 REAL = ("agrees", "disagrees", "no useful gain", "too weak to say")

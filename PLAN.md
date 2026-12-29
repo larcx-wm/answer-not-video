@@ -29,7 +29,7 @@ Every attempt has a picture before, after closing and at the end, and whether it
 **The world model** (`code/nets.py`, `code/train.py`): a small JEPA in two steps, like V-JEPA 2-AC and DINO-WM.
 
 1. **The code of a picture** has two halves. 64 numbers come from an eye of its own, trained here: two versions of a picture in other colours must get the same code, and codes must be spread evenly. The other 64 come from DINOv2, a large frozen picture model.
-2. **The forecast.** With the eyes fixed, a second network forecasts the codes after closing and at the end from the code before, the plan and a memory of past attempts at the site. Two more forecast networks are trained on one half of the other sites each. Where a reader learns from real later pictures and is applied to the forecast, the forecast's average miss on the local attempts is taken off first, which needs no labels.
+2. **The forecast.** With the eyes fixed, a second network forecasts the codes after closing and at the end from the code before, the plan and a memory of past attempts at the site. Two more forecast networks are trained on one half of the other sites each. At a new site the forecast is the average of all three, because that misses less on the practice sites. Where a reader learns from real later pictures and is applied to the forecast, the forecast's average miss on the local attempts is taken off first, which needs no labels.
 
 It is trained on the other sites without any labels. 3 models with different random starts.
 
@@ -39,17 +39,17 @@ It is trained on the other sites without any labels. 3 models with different ran
 
 1. **Doing nothing:** the site's own failure rate, pulled towards the other sites' rate.
 2. **Simplest fix:** a small Bayesian classifier on the plan alone, or on the picture before the grab plus the plan. The picture is described by the world model's own code, by DINOv2 on the whole picture, or by DINOv2 on a close-up turned to the planned grab.
-3. **Label the logs yourself** (`code/auto.py`): learn from the local attempts what a failed ending looks like, let that label all 76,800 recordings from the other sites, and train an ordinary network on them. It uses the same recordings as the world model, but no forecast. Endings may be read from the world model's codes or from DINOv2. Four versions: the plan alone, the plan and the world model's code of the picture, an eye of its own, and one that also gets the world model's site memory, so the forecast is the only thing it lacks.
+3. **Label the logs yourself** (`code/auto.py`): learn from the local attempts what a failed ending looks like, let that label all 76,800 recordings from the other sites, and train an ordinary network on them. It uses the same recordings as the world model, but no forecast. Endings may be read from the world model's codes or from DINOv2. Four versions: the plan alone, the plan and the world model's code of the picture, an eye of its own, and one that also gets the world model's site memory, so the forecast is the only thing it lacks. That last one is partly the world model itself, but it stays in as a rival, and the results say when it is the one that counts. The first, second and fourth are the average of three networks from different random starts, because the forecast is an average of three too. All scored sites are trained in one run, with a shared network and one output per site, question and number of attempts.
 4. **Engineer with a tape measure:** the small classifier on 21 exact measurements (how far off centre, how wide where the fingers close, and so on). Generous, because a real engineer has to estimate them.
 5. **World model:** the small classifier on the forecast codes; or a reader that learns what failure looks like in the real later pictures and is applied to the forecast; or method 3 with the site memory and the forecast on top.
 
 *Labels from the other sites too* (what a company with logs would do):
 
 6. **Direct network:** the same parts and data as the world model, but trained to say the failure odds. It has its own eye, the world model's code or both, with and without a memory of labelled local attempts. Also a network with a hidden code per site that is worked out from the local labels with Bayes' rule.
-7. **Direct network + forecast:** exactly the direct network on the world model's code, plus the forecast of the asked grab. The forecast is the only difference: both see the same batches in the same order. While it learns, every site is forecast by the half-trained network that never saw that site.
+7. **Direct network + forecast:** exactly the direct network on the world model's code, or on its own eye, plus the forecast of the asked grab. The better of the two on the practice sites counts. The forecast is the only difference from its twin: both see the same batches in the same order. While it learns, every site is forecast by the half-trained network that never saw that site.
 8. **Engineer with the logs** (`code/engineer.py`): boosted trees, the memory network and the Bayes-rule network on exact measurements, also after correcting for the aim error seen on local attempts. This is the best an engineer could do here.
 
-Methods 3 and 6 to 8 may get the same two-number correction from the local attempts, unless they already use the local labels with Bayes' rule. Every setting, and **one winner per group and number of attempts**, is picked on the practice sites and written to `code/choices.json` before freezing. Only those winners count for the marks. Every network after the eyes is trained with three different numbers of steps, the same list for both sides, and the best moment on the practice sites is kept. If the longest of the three does best, one twice as long is tried too. Tried per number of attempts: 581 settings for the world model, 311 for doing nothing and the small classifiers, 20 for "label the logs yourself" plus 144 for its labeller, 36 for the direct networks. For scale: the true odds themselves, and the world model with another site's memory.
+Methods 3 and 6 to 8 may get the same two-number correction from the local attempts, unless they already use the local labels with Bayes' rule. Every setting, and **one winner per group and number of attempts**, is picked on the practice sites and written to `code/choices.json` before freezing. Only those winners count for the marks. Every network after the eyes is trained with three different numbers of steps, the same list for both sides, and the best moment on the practice sites is kept. If the longest of the three does best, one twice as long is tried too. Rival 3 is judged after its two-number correction, the others before it. Two exceptions: the Bayes-rule networks have one fixed length each, picked on the practice sites, and are the average of three fits; rival 3's version with its own eye has one length with seven moments to stop. Tried per number of attempts: 581 settings for the world model, 311 for doing nothing and the small classifiers, 20 for "label the logs yourself" plus 144 for its labeller, 36 for the direct networks. For scale: the true odds themselves, and the world model with another site's memory.
 
 ### Pass marks
 
@@ -58,14 +58,14 @@ Methods 3 and 6 to 8 may get the same two-number correction from the local attem
 **A passes against B** when, for each of the 3 world models, the 95% interval of the gain stays above zero, and the average gain is at least 0.005. That is about 4.5% of the way from the site average to the true odds. Whole sites are resampled 10,000 times. It is "no useful gain" when the interval of the average gain stays below 0.005, and "unclear" otherwise. With 80 sites a true gain of 0.010 passes at least 95% of the time and 0.0075 about 80%, but a true gain of exactly 0.005 only about half the time.
 
 1. **Useful.** With 50 local attempts and only local labels, the world model passes against the best of 1, 2 and 3.
-2. **Honest.** With 50 local attempts, for each model: the average gap between stated and true odds over ten bins is at most 5 points (upper 95% limit); the average gap per site is at most 1 point worse than the site average's; and of the grabs given 30 to 40%, at least 200, the 95% interval of the true rate lies inside 25 to 45%.
+2. **Honest.** With 50 local attempts, for each model: the average gap between stated and true odds over ten bins is at most 5 points (upper 95% limit); the average gap per site is at most 1 point worse than the site average's (upper 95% limit); and of the grabs given 30 to 40%, at least 200 per pick of local attempts, the 95% interval of the true rate lies inside 25 to 45%.
 3. **Lasts.** Mark 1 also holds at 100 attempts.
 4. **Beats an engineer who has only the local attempts.** With 50 local attempts it passes against 4 and against 1.
-5. **It is the forecast that helps.** When everyone may use the other sites' labels, 7 passes against the best of 6, and against its own twin without the forecast, at 50 local attempts.
+5. **It is the forecast that helps.** When everyone may use the other sites' labels, 7 passes (a) against its own twin without the forecast and (b) against the best of 6, at 50 local attempts. Both are needed, and the results give (a) on its own as well.
 6. **A new question** (reported, not part of the verdict). "Dropped, or tilted more than 20 degrees?" is labelled only at the local site. With 50 local attempts the world model passes against the best of 1, 2, 3 and the direct networks of 6, corrected with the same 50 labels.
-7. **Work at a new site** (reported, not part of the verdict). How many minutes of computing each winner needs before it can answer at a new site. Rival 3 has to train a network again for every site and every question; most versions of the world model only fit a small classifier.
+7. **Work at a new site** (reported, not part of the verdict). How many minutes of computing each winner needs before it can answer at a new site, measured on one practice site, one question and one processor thread. Rival 3 has to train a network again for every site and every question; most versions of the world model only fit a small classifier.
 
-`code/marks.py` works all of this out, and prints beside it how the world model compares with 8, with exact measurements at 100 and 250 attempts, and with another site's memory. If the engineer with the logs is better, the opening summary says so.
+`code/marks.py` works out marks 1 to 6, and prints beside it how the world model compares with 8, with exact measurements at 100 and 250 attempts, and with another site's memory. If the engineer with the logs is better, the opening summary says so.
 
 **The verdict** comes from one rule in the code:
 
@@ -73,13 +73,13 @@ Methods 3 and 6 to 8 may get the same two-number correction from the local attem
 - **Holds** if marks 1 to 5 pass, the lead at 250 passes, mark 1 passes on both sets of round 2a, and round 2b does not disagree.
 - **Mixed** otherwise.
 
-If mark 5 is not passed, the first line of the results says that an ordinary network with the same logs was not shown to be worse.
+"Fails" can mean three things: worse, equal, or too close to call. So the results always open with why it failed, and with the gain and interval of mark 1, against the small classifiers alone, against rivals that answer without any part of the world model, of rival 3 with the forecast against the same without it, and of mark 5a. If mark 5 is not passed, they also say that an ordinary network with the same logs was not shown to be worse.
 
 **What I expect.** Before the loophole check I expected 1, 2 and 3 to pass, 4 to be a coin toss and 5 to fail. With "label the logs yourself" added, mark 1 is a coin toss too.
 
 ## Round 2
 
-**2a. Sites outside the training range** (simulated, decides). The strongest objection to round 1 is that its new sites look like the training sites. Two new sets of 40 sites, 250 attempts and 100 scored grabs each. Nothing is retrained and every choice stays as frozen.
+**2a. Sites outside the training range** (simulated, decides). The strongest objection to round 1 is that its new sites look like the training sites. Two new sets of 40 sites, 250 attempts and 100 scored grabs each. The world model and the direct networks are not retrained, rival 3 is run at the new sites as always, and every choice stays as frozen.
 
 - *Physics outside:* friction, weights, grip, calibration and shakiness all lie beyond the training range, by up to half its width.
 - *Looks outside:* camera, light and table colour do.
@@ -99,6 +99,8 @@ Marks 1 and 2 are worked out again on each set.
 
 - One grab lasts about a second. Forecasts might help more when attempts are longer.
 - The world model stays fixed at a new site and adapts only through its memory. Tuning it on the local attempts might do better.
+- The result holds for a small world model with one code of 128 numbers per picture. That code places the object less exactly than an eye trained on labels: read back with a straight line on practice sites, it is off by 11 to 12 mm, against 8 to 11 mm. Larger world models keep a grid of picture parts.
+- The forecast network is kept at the moment that is best for both later pictures together. For the last picture alone an earlier moment was slightly better.
 - The interval covers new sites for these 3 trained models, not new training runs.
 - Whether a company would want this needs people to ask, not a test.
 
@@ -135,3 +137,9 @@ Marks 1 and 2 are worked out again on each set.
 - 29 December 2026, 14:20 UTC, before any test: a first look at the practice sites with one of the three starts, 50 local attempts and only local labels. The best world model scores 0.196, the plan alone 0.209 and rival 3 also 0.196. Two things came out of it:
   - **Rival 3 gets three training lengths** like all other networks (300, 600 and 1,200 steps, and twice the longest if that does best). It had only one, 2,400, stopped early. In a trial the three lengths gave 0.200, 0.194 and 0.196, against 0.196 before, so this may change little. The version with the forecast on top gets the same.
   - **A forecast of many possible endings was tried and not kept.** The world model here forecasts one average ending, and odds may need a spread. So a network was trained to give odds to 64, 256 or 1,024 typical endings, and another to say how much more likely each of 6,000 real endings has become. They scored 0.210 to 0.221, worse than reading the average ending. Averaging over endings is also what rival 3's trick does, so the version with the forecast on top already covers this objection.
+- 29 December 2026, 15:40 UTC, before any test: three agents checked the plan, the code and the fairness once more, and three others tried to prove them wrong. 13 of 15 findings held. What changed:
+  - **Rival 3 is stronger.** Its networks are now averages of three, because the world model's forecast is one too (that average is worth about 0.002). Its training length is judged after the two-number correction, as it competes. In the trial above the old rule had kept the 0.196 network, not the 0.194 one.
+  - **Mark 5 gets a fairer candidate:** the direct network with its own eye plus the forecast. Before, the forecast existed only on top of the world model's weaker eye.
+  - **The strongest rival may be partly the world model** (rival 3 with its site memory). One reviewer wanted it out of mark 1. It stays, because taking out the best rival after a look at the practice sites would weaken the test. The results also give the gain against rivals that answer without any part of the world model.
+  - Mark 2 did not say that the gap per site is judged by its upper limit, as the code does. Mark 7 is measured separately.
+  - "Fails" did not say whether the world model lost, tied or was too close to call. The rule is the same, but the results must now say which.

@@ -16,7 +16,7 @@ if what == "train":
         for q in ("train", "practice"): job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}", *dino); job(f"x_{q}_{s}", f"train.py codes {s} x_{q}", f"pixels_{s}")
         z, x, m = [f"z_train_{s}", f"z_practice_{s}"], [f"x_train_{s}", f"x_practice_{s}"], [f"memory_{s}{h}" for h in ("", "a", "b")]
         for h in ("", "a", "b"): job(f"memory_{s}{h}", f"train.py memory {s} {h}", *z)
-        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand"); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"both_{s}", f"train.py direct {s} both", *x, *z)
+        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand"); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"ownf_{s}", f"train.py direct {s} ownf", *x, *m); job(f"both_{s}", f"train.py direct {s} both", *x, *z)
     job("dino_train", "dino.py train"); job("dino_practice", "dino.py practice")
 else:
     new = what != "practice"                               # the practice codes were already made in the training step

@@ -16,8 +16,8 @@ class Looker:
         s.ws = [load_world(tag + h) for h in ("", "a", "b")]; s.heads = {}                         # the world model trained on all sites, and the two trained on one half each
         for k, d in READERS.items(): s.heads[k] = reader(d).to(dev).eval(); s.heads[k].load_state_dict(L(f"head_{k}_{tag}"))
         s.px = Trunk(DZ, 1, 0).to(dev).eval(); s.px.load_state_dict(L(f"pixels_{tag}")["f"]); s.nets = {}
-        for k, V in dict(own=s.X, wm=s.Z, both=torch.cat([s.X, s.Z], -1), hand=T(D["hand"])[:, :, None], wmf=s.Z).items():
-            c = L(f"direct_{k}_{tag}"); d = Direct(V.shape[-1], k != "hand", 2 * DW if k == "wmf" else 0, c["layers"]).to(dev).eval(); d.load_state_dict(c["d"]); s.nets[k] = (d, (V - c["m"]) / c["s"], c["am"], c["sd"])
+        for k, V in dict(own=s.X, wm=s.Z, both=torch.cat([s.X, s.Z], -1), hand=T(D["hand"])[:, :, None], wmf=s.Z, ownf=s.X).items():
+            c = L(f"direct_{k}_{tag}"); d = Direct(V.shape[-1], k != "hand", 2 * DW if k in FUSED else 0, c["layers"]).to(dev).eval(); d.load_state_dict(c["d"]); s.nets[k] = (d, (V - c["m"]) / c["s"], c["am"], c["sd"])
 
     def ahead(s, mem, ask, keep, roll=0, use=None):
         """Forecast codes of the asked grabs, averaged over the world models in use, and the site code of the full one. roll=1 gives every site the attempts of another site."""
@@ -34,11 +34,11 @@ class Looker:
     def ask(s, mem, ask, keep):
         mem, ask = (torch.as_tensor(a, device=dev) for a in (mem, ask)); at = lambda V, j: V[s.rows, j]; q = ask.shape[1]; z0, p = at(s.Z, ask)[:, :, 0], at(s.P, ask); a, c = s.ahead(mem, ask, keep); x = torch.cat([a, p], -1)
         o = dict(ahead=a, site=c[:, None].expand(-1, q, -1), head_ahead=s.heads["ahead"](x)[..., 0], head_all=s.heads["all"](torch.cat([x, z0], -1))[..., 0])
-        for k, (d, V, am, sd) in s.nets.items(): o["direct_" + k] = d(at(V, ask)[:, :, 0], p, at(V, mem), at(s.P, mem), at(s.Y, mem), keep, (a - am) / sd if k == "wmf" else None)
+        for k, (d, V, am, sd) in s.nets.items(): o["direct_" + k] = d(at(V, ask)[:, :, 0], p, at(V, mem), at(s.P, mem), at(s.Y, mem), keep, (a - am) / sd if k in FUSED else None)
         return {k: v.cpu().numpy() for k, v in o.items()}
 
 
-USE = tuple(int(i) for i in os.environ.get("USE", "012"))                                            # which of the three world models forecast: 0 all sites, 1 and 2 one half each. Chosen by the size of the miss on practice sites
+USE = (0, 1, 2); FUSED = ("wmf", "ownf")                                                              # which of the three world models forecast: 0 all sites, 1 and 2 one half each. Chosen by the size of the miss on practice sites. FUSED: networks that also get the forecast
 if __name__ == "__main__":
     q, seed = sys.argv[1], int(sys.argv[2]); s = Looker(q, seed); full = lambda n: torch.ones(s.S, n, dtype=torch.bool, device=dev); scored = np.tile(np.arange(NA, s.N), (s.S, 1)); O = {}
     with torch.no_grad():

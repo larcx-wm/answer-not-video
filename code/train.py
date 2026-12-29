@@ -6,11 +6,11 @@ pixels   the direct rival's own eye, trained on the other sites' labels. It also
 codes    codes of every picture of one split. source = z_<split> (the world model: its own eye and DINOv2) or x_<split> (the direct network's eye)
 memory   the site memory and the forecast that uses it, on the fixed codes, no labels. source = nothing, or a or b for one half of the sites
 direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's code), both, hand (exact measurements), or
-         wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast.
+         wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast. ownf: exactly the same as own, with that forecast.
 head     turns the forecast into odds with the other sites' labels. The world model stays fixed.
 autoeye  the rival "label the logs yourself" with an eye of its own. The seed is not used; source = the split
 
-wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the full world model is used.
+wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the average of all three is used.
 Every network after the eyes is trained with each number of steps in LENGTHS, the same list for the world model's side and its rivals, and the version that does best on
 the practice sites is kept. If that is the longest, one twice as long is tried too. MORE=1 tries only that one, on top of a finished memory stage. LAB=n uses the labels of only n of the other sites in the direct stage. STEPS=n replaces the list (for quick tests)."""
 import os, sys, time, numpy as np, torch, torch.nn.functional as F
@@ -46,7 +46,7 @@ def remember(n, some=None):
 def codes_of(q, src, tag):
     """What a network sees: attempts x (before, after closing, end) x numbers. For the training sites there is a first axis with VIEWS versions."""
     if src == "hand": a = np.load(f"{RUN}/{q}.npz")["hand"][:, :, None]; return a[None] if q == "train" else a
-    eyes = dict(own="x", wm="z", wmf="z", both="x z")[src]; return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in eyes.split()], -1)
+    eyes = dict(own="x", wm="z", wmf="z", both="x z", ownf="x z")[src]; return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in eyes.split()], -1)
 
 
 def load_world(tag):
@@ -138,14 +138,15 @@ def memory():
 
 
 def direct():
-    Z, ZV = T(codes_of("train", src, tag)), T(codes_of("practice", src, tag)[:, :NV]); ST = len(Y); lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); layers = int(os.environ.get("LAYERS", 3)); fc = Forecaster(seed, ST) if src == "wmf" else None
+    Z, ZV = T(codes_of("train", src, tag)), T(codes_of("practice", src, tag)[:, :NV]); ST = len(Y); lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); layers = int(os.environ.get("LAYERS", 3)); fc = Forecaster(seed, ST) if src in ("wmf", "ownf") else None; f0 = DZ if src == "ownf" else 0                  # ownf carries both codes: the network sees the first, the forecaster the second
+    see = slice(0, DZ) if src == "ownf" else slice(None)
     q = np.random.default_rng(5 + seed).permutation(ST)[:lab]; q = torch.from_numpy(np.sort(q)).to(dev); best = Best(f"{RUN}/direct_{name}.pt")
-    m, s = Z[:, q].mean((0, 1, 2)), Z[:, q].std((0, 1, 2)) + 1e-3; am, sd = (m[1:].flatten(), s[1:].flatten()) if fc else (None, None)
+    m, s = Z[:, q].mean((0, 1, 2)), Z[:, q].std((0, 1, 2)) + 1e-3; am, sd = (m[1:, f0:].flatten(), s[1:, f0:].flatten()) if fc else (None, None); m, s = m[:, see], s[:, see]
     for n in lengths("direct", best):
-        again(n); d = Direct(Z.shape[-1], src != "hand", 2 * DW if fc else 0, layers).to(dev); again(n + 1); ps, o, sch = adam(d.parameters(), 5e-4, n)                                                   # the same random numbers for every source, so wm and wmf see the same batches
+        again(n); d = Direct(m.shape[-1], src != "hand", 2 * DW if fc else 0, layers).to(dev); again(n + 1); ps, o, sch = adam(d.parameters(), 5e-4, n)                                                   # the same random numbers for every source, so wm and wmf, and own and ownf, see the same batches
         for g in o.param_groups: g["weight_decay"] = .03
         def ask(z, p, y, keep, i=None):
-            more = None if fc is None else ((fc.new(z, p, keep) if i is None else fc.unseen(i, z, p, keep)) - am) / sd; zn = (z - m) / s; return d(zn[:, K:, 0], p[:, K:], zn[:, :K], p[:, :K], y[:, :K], keep, more)
+            more = None if fc is None else ((fc.new(z[..., f0:], p, keep) if i is None else fc.unseen(i, z[..., f0:], p, keep)) - am) / sd; zn = (z[..., see] - m) / s; return d(zn[:, K:, 0], p[:, K:], zn[:, :K], p[:, :K], y[:, :K], keep, more)
         for it in range(1, n + 1):
             i, zb, pb, yb = shuffled(q, Z, P, Y); step(bce(ask(zb, pb, yb, remember(W), i), yb[:, K:]), ps, o, sch)
             if it % 100 == 0 or it == n:
