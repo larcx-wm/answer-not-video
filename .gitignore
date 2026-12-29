@@ -18,3 +18,10 @@ datasets/
 *.hdf5
 *.npz
 *.mp4
+__pycache__/
+_run/
+*.pt
+*.npy
+metas.json
+tree.json
+rows.json

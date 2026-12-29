@@ -4,7 +4,7 @@ A world model that answers a set question about the future, such as 'will this t
 
 | | |
 |---|---|
-| Status | Plan drafted |
+| Status | Started: plan and code written, nothing tested yet |
 | Has anyone done it? | Nearly |
 | Score after checking | 2 out of 5 |
 | How it could be tested | Small simulated test on the MacBook (first guess) |
@@ -14,4 +14,4 @@ A world model that answers a set question about the future, such as 'will this t
 - [RESULTS.md](RESULTS.md): empty until something is run
 - `code/` and `results/`
 
-Idea 001 of 124 in [larcx-wm](https://github.com/larcx-wm). The research was done by AI agents on 28 December 2026, so check a source before you quote it. Nothing has been run yet.
+Idea 001 of 124 in [larcx-wm](https://github.com/larcx-wm). The research was done by AI agents on 28 December 2026, so check a source before you quote it. No test has been run yet.

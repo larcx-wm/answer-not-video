@@ -172,3 +172,15 @@ AGAINST MY SIDE. Reflex's 99.99% target, NTT's planned work with Mujin and Alloy
 - https://dealroom.co/news/151033-robocurve-raises-10m-seed-to-audit-how-ai-models-control-robots/: Robocurve raised $10M in September 2026 for independent testing of AI models controlling robots. It tests models rather than scoring each action.
 - https://ycombinator.com/companies/one-robot: One Robot (YC Winter 2026) sells world-model simulations for robot training and testing, not a probability answer before each action.
 - https://www.plusonerobotics.com/products/yonder: Plus One Robotics sells round-the-clock remote staff who handle robot exceptions within seconds, one person covering many systems. This is the existing answer when a robot is unsure; no price is shown.
+
+## Checked again on 28 December 2026, evening
+
+A second search (about 25 queries, one AI agent, mostly abstracts and passages) looked for anyone who had already answered the exact question. **Nobody was found.** These are close and were not listed above:
+
+- [VLA confidence calibration](https://arxiv.org/abs/2507.17383) (v3, October 2026): how honest robot policies' own confidence is before and during a task, and simple corrections. Simulation, no world model, no new sites.
+- [Calibrated safety gating](https://doi.org/10.3390/s26103140) (May 2026): correcting a policy's confidence cuts its calibration error from 0.303 to 0.100. Simulation, no world model.
+- [ConfGrasp](https://github.com/yeganebagheri/confgrasp) (December 2026): a promise of at most 20% failures broke on 4 of 5 held-out scenes. So honesty does not carry over to new places by itself.
+- [FARM](https://arxiv.org/html/2609.11445), listed above, also has this: with 35 labelled attempts per new task, reading a world model's state ranked failures better than a direct classifier (74.2 against 69.2). That is ranking and not honesty, and new tasks, not new sites.
+- [Driving monitor audit](https://arxiv.org/abs/2609.30557) (September 2026) points the other way: a monitor on ordinary outputs did better than one on hidden codes (0.825 against 0.780).
+
+**Rivals to include,** from the same search: a correction pulled towards "change nothing", because plain recalibration on 25 to 100 cases often makes odds worse ([medical preprint](https://www.researchsquare.com/article/rs-11717294/v1), [simulation study](https://arxiv.org/abs/2610.39065)).

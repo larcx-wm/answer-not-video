@@ -1,0 +1,10 @@
+torch==2.9.1
+numpy==2.6.0
+mujoco==4.2.0
+scipy
+scikit-learn==1.10.0
+matplotlib
+pillow
+pyyaml
+av
+transformers==5.27.1
