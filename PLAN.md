@@ -74,3 +74,4 @@ The strongest objection to round 1 is that everything is simulated. [RoboArena](
 ## Changes after this was written
 
 - 28 December 2026, 19:30, before any test: the MacBook made all recordings and began training the first world model. The work then moved to a cloud machine, where the recordings are made again from the same seeds.
+- 29 December 2026, 03:40 UTC, before any test: the cloud machine has 4 processor cores and no graphics chip, so sizes will be measured first and cut if needed. Any cut is made for the world model and its direct rival alike and is written down here.
