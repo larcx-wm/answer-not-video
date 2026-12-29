@@ -110,3 +110,4 @@ Marks 1 and 2 are worked out again on each set.
   - Mark 6 and round 2a are new.
 - A close-up cut with each site's true camera was tried on practice sites by a critic and was no better (0.2098 against 0.2086 at 50 attempts), so the simple one stays.
 - Before round 2 was frozen, critics read the success labels of all RoboArena sites and scored three rivals without pictures (the other sites' rate, the site average and the policy average). The test sites and the "too weak" limit were set after seeing that. No picture, forecast or world model was scored.
+- 29 December 2026, 05:00 UTC, before any test: the direct network's own eye learned the training pictures by heart (Brier 0.138 on them, 0.216 on practice sites). It now trains with changed colours, brightness and small shifts, so that the rival isn't crippled. The world model's eye showed no such gap and is unchanged.

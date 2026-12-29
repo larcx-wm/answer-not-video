@@ -35,9 +35,9 @@ def bayes(X, XQ, name, true=None, prior=None, fits=3, steps=2500, pull=.01):
         with torch.no_grad():
             if true is None: c = E.detach(); draws = c.mean(0) + torch.randn(400, 3) @ torch.linalg.cholesky(torch.cov(c.T) + 1e-5 * torch.eye(3)).T
             else: draws = T(prior)
-            for n, r in NS:
+            for n, r in NS:                                                                  # weigh every draw by how well it explains the local labels, then ask 256 draws picked by weight
                 x = T((XQ(n, r) - m) / s); j = pick(S, n, r); y = T(D["fail"][rows, j]); od = []
-                for k in range(S): g = f(x[k][None].expand(len(draws), -1, -1), draws[:, None].expand(-1, N, -1)); a = torch.softmax(-F.binary_cross_entropy_with_logits(g[:, j[k]], y[k].expand(len(draws), -1), reduction="none").sum(1), 0); od.append((a[:, None] * g[:, NA:].sigmoid()).sum(0))
+                for k in range(S): g = f(x[k][j[k]][None].expand(len(draws), -1, -1), draws[:, None].expand(-1, n, -1)); a = torch.softmax(-F.binary_cross_entropy_with_logits(g, y[k].expand(len(draws), -1), reduction="none").sum(1), 0); d = draws[torch.multinomial(a, 256, replacement=True)]; od.append(f(x[k][NA:][None].expand(256, -1, -1), d[:, None].expand(-1, N - NA, -1)).sigmoid().mean(0))
                 acc[n, r] = acc.get((n, r), 0) + torch.stack(od).numpy() / fits
     for (n, r), p in acc.items(): O[f"{name}|{n}|{r}|q"] = logit(p).astype(np.float32)
     print(f"{time.time() - t0:.0f}s", name, flush=True)
@@ -51,6 +51,6 @@ if __name__ == "__main__":
         print(f"{time.time() - t0:.0f}s", name, flush=True)
     bayes(plain, lambda n, r: D["hand"], "site"); bayes(aim_t, lambda n, r: fixed[n, r], "site_aim")
     dial = lambda st: np.r_[np.log([st["mu"], st["dens"], st["grip"], st["shake"]]), st["bias"]]; E = np.stack([dial(gen.site_of("train", s)) for s in range(ST)]); m, s = E.mean(0), E.std(0); lo, hi = (E.min(0) - m) / s, (E.max(0) - m) / s
-    bayes(plain, lambda n, r: D["hand"], "site_dials", (E - m) / s, lo + (hi - lo) * np.random.default_rng(3).random((4000, 7)))
+    bayes(plain, lambda n, r: D["hand"], "site_dials", (E - m) / s, lo + (hi - lo) * np.random.default_rng(3).random((2000, 7)))
     for seed in SEEDS: z = lambda w, d: np.concatenate([np.load(f"{RUN}/z_{w}_s{seed}.npy")[:, :, 0], plan_np(d["plan"])], -1).astype(float); zq = z(q, D); bayes(z("train", TR), lambda n, r: zq, f"site_z_s{seed}")
     np.savez(f"{RUN}/engineer_{q}.npz", **O); print("saved")

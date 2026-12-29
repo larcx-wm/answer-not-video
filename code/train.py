@@ -70,11 +70,18 @@ def eye(n):
             torch.save(w.eye.state_dict(), f"{RUN}/eye_{tag}.pt")
 
 
+def vary(x):
+    """Other colours, brightness and a small shift for every picture. Without this the direct network's eye learned the training pictures by heart."""
+    n = len(x); x = x.float(); at = lambda: (torch.arange(64, device=dev)[None] + torch.randint(-3, 4, (n, 1), device=dev)).clamp(0, 63); r = torch.arange(n, device=dev)[:, None, None]
+    x = x[r, at()[:, :, None], at()[:, None]]; x = torch.gather(x, 3, torch.rand(n, 3, device=dev).argsort(1)[:, None, None].expand(-1, 64, 64, -1))
+    return (x * (.7 + .6 * torch.rand(n, 1, 1, 3, device=dev)) + 40 * torch.rand(n, 1, 1, 1, device=dev) - 20).clamp(0, 255)
+
+
 def pixels(n):
     I = pictures("train").reshape(-1, 3, 64, 64, 3); V = np.array(pictures("practice")[:, :NV:5, 0]).reshape(-1, 64, 64, 3); p, y, pv, yv = P.flatten(0, 1), Y.flatten(), PV[:, ::5].flatten(0, 1), YV[:, ::5].flatten()
-    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}.pt")
+    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}.pt")
     for it in range(1, n + 1):                             # 768 pictures a step, like the world model's eye: 512 before the grab, 256 after it
-        i, k = np.random.randint(len(I), size=2 * B), np.random.randint(len(I), size=B); h = np.arange(B) % 2; z = e(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)]))
+        i, k = np.random.randint(len(I), size=2 * B), np.random.randint(len(I), size=B); h = np.arange(B) % 2; z = e(vary(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)])))
         loss = bce(f(z[:2 * B], p[i], none(2 * B))[:, 0], y[i]) + .5 * bce(g(z[2 * B:])[np.arange(B), h], y[k]); step(loss, ps, o, sch)
         if it % 250 == 0:
             e.eval(); f.eval(); odds = lambda J, q: torch.cat([f(e(torch.from_numpy(a).to(dev)), b, none(len(b)))[:, 0] for a, b in zip(np.array_split(J, 8), q.tensor_split(8))]).sigmoid()
