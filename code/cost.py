@@ -2,7 +2,7 @@
 One practice site, one question, 50 local attempts, nothing shared with other sites. Everything trained on the other sites is taken as given: the networks, and the codes of their recordings.
 Both start with the codes of the local pictures. Then
 world model      the world model's memory reads the attempts, forecasts the grab, and a small classifier is fitted to the attempts
-rival 3          a small classifier learns what failing looks like, labels the 76,800 recordings, and three networks are trained on them for as many steps as were chosen on the practice sites
+rival 3          a small classifier learns what failing looks like, labels the 76,800 recordings, and three networks with one output are trained on them for as many steps as were chosen on the practice sites
 Writes results/cost.json."""
 import os, sys, json, time, numpy as np, torch
 torch.set_num_threads(1)
@@ -27,7 +27,7 @@ with torch.no_grad():                                                           
         for a in w: g = g + torch.cat(a.f(T(Z[None, j[o], 0]), P[None, j[o]], a.read(mem[:, i], keep[:, i])[:, None].expand(-1, 10, -1)), -1) / 3
         miss = miss + (T(Z[j[o], 1:]).flatten(1) - g[0]).sum(0) / 60
     after = np.array(ZT[0].reshape(-1, 3, DW)[:8000, 1:], float).reshape(-1, 2 * DW); a, b = squash(after, Z[j, 1:].reshape(1, 50, -1).astype(float), (f + miss).numpy()[0][None].astype(float), k=24); gpc(a, y[None], b, base, 4, 3); lap("world model: forecast and small classifier")
-both, k, amp, ls = C["labelA|50"]; assert both == 0; et = np.array(ZT[0][:, :, 2], float).reshape(-1, DW); a, b = squash(et[:8000], Z[j, 2][None].astype(float), et[None], k=k); G = T(np.concatenate([gpc(a, y[None], q, base, amp, ls)[0] for q in np.array_split(b, 8, 1)])).view(len(PT), -1); lap("rival 3: label the recordings")
+both, k, amp, ls = C["labelA|50"]; assert both in (0, 3); c = slice(DW - 64 if both else 0, None); et = np.array(ZT[0][:, :, 2, c], float).reshape(-1, DW - (c.start or 0)); a, b = squash(et[:8000], Z[j, 2][None][..., c].astype(float), et[None], k=k); G = T(np.concatenate([gpc(a, y[None], q, base, amp, ls)[0] for q in np.array_split(b, 8, 1)])).view(len(PT), -1); lap("rival 3: label the recordings")
 name = ch["pick|A|rival|50"]; name = name if name in ("auto", "auto_plan", "auto_mem") else "auto_mem"; n, until = C[f"stop|{name}"]; z = T(np.array(ZT)); nets = [Trunk(DW, 1, DC if name == "auto_mem" else 0) for _ in range(3)]; O = [adam(f.parameters(), 1e-3, n) for f in nets]; t = time.time(); N = min(until, 60)
 for it in range(N):
     v = torch.randint(len(z), (W,))[:, None]; i = torch.randint(len(PT), (W,))[:, None]; q = torch.rand(W, PT.shape[1]).argsort(1); a, p, g = z[v, i, q], PT[i, q], G[i, q[:, K:]]; site = a[:, K:, 0, :0]

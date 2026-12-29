@@ -23,8 +23,8 @@ D, TR = np.load(f"{RUN}/{q}.npz"), np.load(f"{RUN}/train.npz"); base = float(TR[
 Z, ZT, L = np.load(f"{RUN}/z_{q}_{tag}.npy"), np.load(f"{RUN}/z_train_{tag}.npy"), np.load(f"{RUN}/look_{q}_{tag}.npz"); ZV, ZT = ZT, ZT[0]; some = rng.permutation(ZT.shape[0] * ZT.shape[1])[:8000]
 DE = {q: np.load(f"{RUN}/dino_all_{q}.npy", mmap_mode="r")[:, :NA, 2], "train": np.load(f"{RUN}/dino_all_train.npy", mmap_mode="r")[0, :, :, 2]}
 def ending(f, both):
-    """What an ending is read from. 0: the world model's code of the last picture, 1: of both later pictures, 2: DINOv2 on the last picture."""
-    z = ZT if f == "train" else Z[:, :NA]; return np.asarray(DE[f] if both == 2 else np.concatenate([z[..., 1, :], z[..., 2, :]], -1) if both else z[..., 2, :], dtype=float)
+    """What an ending is read from. 0: the world model's code of the last picture, 1: of both later pictures, 2: DINOv2 on the last picture, 3: the 64 strongest directions of that (the untrained half of the world model's code)."""
+    z = ZT if f == "train" else Z[:, :NA]; return np.asarray(DE[f] if both == 2 else z[..., 2, DW - 64:] if both == 3 else np.concatenate([z[..., 1, :], z[..., 2, :]], -1) if both else z[..., 2, :], dtype=float)
 end_train = lambda b: ending("train", b).reshape(ZT.shape[0] * ZT.shape[1], -1)
 
 
@@ -46,9 +46,9 @@ if q == "practice":                                                             
     others = np.stack([rng.choice(np.flatnonzero(np.repeat(np.arange(S), NA) != s), 1500, replace=False) for s in range(S)]); C = {}
     for n in (50, 100, 250):
         j = pick(S, n, 0); sc = [{}, {}]
-        for both in (0, 1, 2):
+        for both in (0, 1, 2, 3):
             e = ending(q, both); et = end_train(both)[some]
-            for k in (12, 24, 48, None):
+            for k in (3, 6, 12, 24, 48, None):
                 a, b = squash(et, e[rows, j], e.reshape(S * NA, -1)[others], k=k)
                 for amp in (1, 2, 4, 8):
                     for ls in (None, 1.5, 3):
@@ -61,7 +61,7 @@ for u in (0, 1):
     for c, (n, r) in enumerate(NS):
         both, k, amp, ls = C[f"label{'AB'[u]}|{n}"]; j = pick(S, n, r); et = end_train(both); a, b = squash(et[some], ending(q, both)[rows, j], et, k=k)
         for s in range(S): G[:, u, c, s] = gpc(a[[s]], Y[u][rows, j][[s]], b[None], base, amp, ls)[0]
-log("labelled", G.shape)
+del et, a, b; log("labelled", G.shape)
 if seed in (0, 9): np.save(f"{RUN}/auto_labels_{q}.npy", G.astype(np.float16))
 
 T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32); P, z = plan_in(T(TR["plan"])), T(ZV); G = torch.from_numpy(G.reshape(*ZT.shape[:2], -1)); fc = Forecaster(seed, len(P)); w = fc.full; am, sd = T(ZT[..., 1:, :].mean((0, 1))).flatten(), T(ZT[..., 1:, :].std((0, 1))).flatten() + 1e-3

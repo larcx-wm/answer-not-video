@@ -53,32 +53,35 @@ def all_marks(path):
 
 
 def state(rows): return worst(*(x["state"] for x in rows)) if "miss" not in [x["state"] for x in rows] else "miss"
-def verdict(r, physics, looks, real):
-    """The verdict rule of the plan. physics and looks: state of mark 1 on the two sets of sites outside the training range. real: agrees, disagrees or too weak."""
+def verdict(r, physics, looks, honest_physics, honest_looks, real):
+    """The verdict rule of the plan. physics and looks: state of mark 1 on the two sets of sites outside the training range, honest_*: of mark 2. real: agrees, disagrees or too weak."""
     s = {k: state(v) for k, v in r.items()}
     if s["1 useful"] != "pass" or s["2 honest"] != "pass" or s["lead at 250"] == "no useful gain" or (physics == looks == "no useful gain"): return "fails"
-    return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == "pass" and real != "disagrees" else "mixed"
+    return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == honest_physics == honest_looks == "pass" and real != "disagrees" else "mixed"
 
 
+PARTLY = dict(auto_mem=" That rival uses the world model's code of the picture and its site memory. It lacks only the forecast.", auto=" That rival uses the world model's code of the picture.", now=" That rival uses the world model's code of the picture.")
 SAYS = {"pass": "better by enough", "unclear": "not shown to be better by enough", "no useful gain": "no useful gain"}
-def told(what, x): return f"{what}: {'worse' if x['worse'] else SAYS[x['state']]} ({x['a']} against {x['b']}, {x['n']} attempts: {x['gain']:+.4f} [{x['low']:+.4f}, {x['high']:+.4f}])."
+def word(x): return ("worse" if x["gain"] <= -MARGIN else "slightly worse, by less than counts") if x["worse"] else "about equal" if x["low"] > -MARGIN and x["high"] < MARGIN else SAYS[x["state"]]
+def told(what, x): return f"{what}: {word(x)} ({x['a']} against {x['b']}, {x['n']} attempts: {x['gain']:+.4f} [{x['low']:+.4f}, {x['high']:+.4f}])."
 def final(round1, physics, looks, real):
     R = [all_marks(p) for p in (round1, physics, looks)]; d = json.load(open(real))["decides"]; real = d["state"]
     if any(M.seeds != [0, 1, 2] for M, _ in R): sys.exit("a raw file does not hold exactly the 3 trained models")
     if len({json.dumps(M.ch, sort_keys=True) for M, _ in R}) > 1: sys.exit("the raw files were not made with the same choices")
     if real not in REAL: sys.exit("unknown state of round 2b")
-    r = R[0][1]; ph, lo = (state(x["1 useful"]) for _, x in R[1:]); at = lambda k, n=50: next(x for x in r[k] if x["n"] == n); why = []
-    if state(r["1 useful"]) != "pass": why.append("mark 1 was not passed" + (", but the gain is unclear and not shown to be useless" if state(r["1 useful"]) == "unclear" else ""))
+    r = R[0][1]; ph, lo = (state(x["1 useful"]) for _, x in R[1:]); hp, hl = (state(x["2 honest"]) for _, x in R[1:]); at = lambda k, n=50: next(x for x in r[k] if x["n"] == n); why = []
+    if state(r["1 useful"]) != "pass": why.append(f"mark 1 was not passed: {word(at('1 useful'))}")
     if state(r["2 honest"]) != "pass": why.append("mark 2 was missed")
-    if state(r["lead at 250"]) == "no useful gain": why.append("no useful gain is left at 250 attempts")
+    if state(r["lead at 250"]) == "no useful gain": why.append(f"at 250 attempts: {word(at('lead at 250', 250))}")
     if ph == lo == "no useful gain": why.append("no useful gain on either set of sites outside the training range")
-    say = [told("Against the best ordinary method with only local labels", at("1 useful")), told("Against small classifiers on the local attempts only", at("not a mark: small classifiers only")), told("Against rivals that answer without any part of the world model", at("not a mark: rivals that answer without any part of the world model")),
-           told("'Label the logs yourself' with the forecast against the same without it", at("not a mark: the same trick with and without the forecast")), told("With everyone's labels, the forecast added to an otherwise identical network", r["5 the forecast helps"][0])]
+    say = [told("Against the best rival with only local labels", at("1 useful")) + PARTLY.get(at("1 useful")["b"], ""), told("Against small classifiers on the local attempts only", at("not a mark: small classifiers only")), told("Against rivals that answer without any part of the world model", at("not a mark: rivals that answer without any part of the world model")),
+           told("'Label the logs yourself' with the forecast against the same without it", at("not a mark: the same trick with and without the forecast")), *(told(f"With everyone's labels, the forecast added to an otherwise identical network on {on}", next(x for x in r["not a mark: the forecast on top of an otherwise identical network"] if x["a"] == a and x["n"] == 50)) for a, on in (("direct_ownf", "its own eye"), ("direct_wmf", "the world model's code"))),
+           "The odds of the world model were " + ", ".join(f"{'honest' if x == 'pass' else 'not honest enough'} {where}" for x, where in ((state(r["2 honest"]), "on new sites like the training sites"), (hp, "with physics outside the training range"), (hl, "with looks outside it"))) + " (mark 2). The same test on new sites like the training sites was also passed by: " + (", ".join(x["m"] for x in r["not a mark: honesty of others"] if x["state"] == "pass") or "no other method") + "."]
     if state(r["5 the forecast helps"]) != "pass": say.append("An ordinary network with the same logs was not shown to be worse.")
     if any(x["worse"] for x in r["not a mark: engineer with the logs"] if x["n"] == 50): say.append("An engineer with the logs was better.")
     if real != "agrees": say.append("On real robots the forecast was not shown to help.")
     elif d["note"]: say.append("On real robots the forecast helps the network, but it was not shown to beat a table of policy averages.")
-    v = verdict(r, ph, lo, real); return dict(verdict=v, why=why if v == "fails" else [], physics=ph, looks=lo, honest_physics=state(R[1][1]["2 honest"]), honest_looks=state(R[2][1]["2 honest"]), real=real, say=say)
+    v = verdict(r, ph, lo, hp, hl, real); return dict(verdict=v, why=why if v == "fails" else [], physics=ph, looks=lo, honest_physics=hp, honest_looks=hl, real=real, say=say)
 
 
 REAL = ("agrees", "disagrees", "no useful gain", "too weak to say")

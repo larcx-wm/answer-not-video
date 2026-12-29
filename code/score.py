@@ -5,7 +5,7 @@ Refuses to open sealed sites unless the plan is frozen, everything is committed 
 Score: the Brier score a method would get on average over fresh tries of the same grab, (p - m)^2 + m (1 - m), where p is the stated odds and m the share of 40
 redraws that failed. The noise in m cancels exactly in this formula. Lower is better.
 Question A: does the grab fail? Question B: dropped, or tilted more than 20 degrees? B is labelled only at the local site, never at the other sites."""
-import os, sys, json, time, subprocess, numpy as np
+import os, sys, json, time, hashlib, subprocess, numpy as np
 from concurrent.futures import ProcessPoolExecutor
 from local import gpc, platt, rate, plan_np, squash
 from look import NS, NA, pick
@@ -68,7 +68,10 @@ def job(a):
 
 
 def settings(m): return [(k, a, l) for k in FEW[m] for a, l in GRID] if m in FEW else PLATT if m in BIG else [(p,) for p in PULL] if m == "rate" else [()]
-def guard(out, mark="Frozen", choices=("choices.json", "choices_auto_own.json", *(f"choices_auto_s{k}.json" for k in (0, 1, 2)))):
+def models():
+    """The checksum of every trained model in $RUN, so that nobody can train them again after freezing without it showing. python -c "import score; open('models.sha256', 'w').write(score.models())" """
+    return "".join(f"{hashlib.sha256(open(f'{RUN}/{f}', 'rb').read()).hexdigest()}  {f}\n" for f in sorted(os.listdir(RUN)) if f.endswith(".pt") or f == "dino_pca.npz")
+def guard(out, mark="Frozen", choices=("models.sha256", "choices.json", "choices_auto_own.json", *(f"choices_auto_s{k}.json" for k in (0, 1, 2)))):
     """Stops unless the plan is frozen and committed, the choices are the ones of that commit, and these sites were never opened before. Returns the commit."""
     def git(*a):
         r = subprocess.run(["git", "-C", HERE, *a], capture_output=True, text=True)
@@ -79,6 +82,7 @@ def guard(out, mark="Frozen", choices=("choices.json", "choices_auto_own.json", 
     if not frozen or not any(l.startswith(f"{mark}: 20") for l in open(f"{HERE}/../PLAN.md")): sys.exit(f"the plan has no line '{mark}: 20..'")
     if git("status", "--porcelain", "--", ".", "../PLAN.md"): sys.exit("code, choices or plan are not committed")
     if git("diff", "--name-only", frozen[0], "HEAD", "--", *choices): sys.exit("the choices changed after the plan was frozen")
+    if mark == "Frozen" and models() != open(f"{HERE}/models.sha256").read(): sys.exit("the trained models are not the ones of the frozen plan")
     return git("rev-parse", "HEAD")
 
 
