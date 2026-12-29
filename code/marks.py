@@ -1,18 +1,19 @@
-"""marks.py <raw file> [json to write]      works out the pass marks from the saved odds and choices.json, and nothing else. Rehearsed on the practice sites first."""
+"""marks.py <raw file> [json to write]                                        works out the pass marks from one file of saved odds, with the winners stored in that file
+marks.py verdict <round 1> <physics> <looks> <round 2b json> <json to write>   applies the plan's one rule and says what the results must open with"""
 import os, sys, json, numpy as np
-HERE = os.path.dirname(os.path.abspath(__file__)); MARGIN = .005; ch = json.load(open(f"{HERE}/choices.json"))
+HERE = os.path.dirname(os.path.abspath(__file__)); MARGIN = .005
 
 
 class Marks:
     def __init__(s, path):
-        s.D = np.load(path); s.S = len(s.D["A"]); s.seeds = sorted({int(k.split("|s")[1]) for k in s.D.files if k.startswith("A|ahead|")}); g = np.random.default_rng(12345); s.W = np.stack([np.bincount(g.integers(0, s.S, s.S), minlength=s.S) for _ in range(10000)]) / s.S
+        s.D = np.load(path); s.ch = json.loads(str(s.D["choices"])); s.S = len(s.D["A"]); s.seeds = sorted({int(k.split("|s")[1]) for k in s.D.files if k.startswith("A|ahead|")}); g = np.random.default_rng(12345); s.W = np.stack([np.bincount(g.integers(0, s.S, s.S), minlength=s.S) for _ in range(10000)]) / s.S
     def odds(s, m, n, k, u="A"): return np.stack([s.D[f"{u}|{m}|{n}|{r}|s{k if f'{u}|{m}|{n}|{r}|s{k}' in s.D else s.seeds[0]}"] for r in range(3 if n < 250 else 1)]).astype(float)       # picks x sites x grabs
     def loss(s, m, n, k, u="A"): o = s.D[u].astype(float); return ((s.odds(m, n, k, u) - o) ** 2 + o * (1 - o)).mean((0, 2))                                      # one number per site
     def beats(s, a, b, n, u="A"):
         """Start k of a against start k of b, whole sites resampled 10,000 times."""
         d = np.stack([s.loss(b, n, k, u) - s.loss(a, n, k, u) for k in s.seeds]); lo, hi = np.quantile(s.W @ d.T, (.025, .975), 0); m = d.mean(0); L, H = np.quantile(s.W @ m, (.025, .975))
         state = "pass" if (lo > 0).all() and m.mean() >= MARGIN else "no useful gain" if H < MARGIN else "unclear"
-        return dict(a=a, b=b, n=n, gain=m.mean(), low=L, high=H, starts=[[float(x) for x in v] for v in zip(d.mean(1), lo, hi)], better_on=float((m > 0).mean()), state=state)
+        return dict(a=a, b=b, n=n, gain=m.mean(), low=L, high=H, starts=[[float(x) for x in v] for v in zip(d.mean(1), lo, hi)], better_on=float((m > 0).mean()), worse=bool(H < 0), state=state)
     def honest(s, m, n, u="A"):
         """Stated odds against true odds, in ten bins of the stated odds."""
         o = s.D[u].astype(float); r = []
@@ -30,7 +31,7 @@ class Marks:
 
 def worst(*states): return "pass" if all(x == "pass" for x in states) else "no useful gain" if "no useful gain" in states else "unclear"
 def all_marks(path):
-    M = Marks(path); w = lambda g, n, u="A": ch[f"pick|{u}|{g}|{n}"]; r = {}
+    M = Marks(path); w = lambda g, n, u="A": M.ch[f"pick|{u}|{g}|{n}"]; r = {}
     r["1 useful"] = [M.beats(w("world", 50), w("rival", 50), 50)]
     r["2 honest"] = [M.honest(w("world", 50), 50)]
     r["3 lasts"] = [M.beats(w("world", 100), w("rival", 100), 100)]
@@ -40,6 +41,7 @@ def all_marks(path):
     r["lead at 250"] = [M.beats(w("world", 250), w("rival", 250), 250)]
     r["not a mark: small classifiers only"] = [M.beats(w("world", n), w("small", n), n) for n in (50, 100, 250)]
     r["not a mark: engineer with the logs"] = [M.beats(w("world", n), w("engineer", n), n) for n in (50, 100, 250)] + [M.beats(w("reader", n), w("engineer", n), n) for n in (50, 100, 250)]
+    r["not a mark: the same trick with and without the forecast"] = [M.beats("auto_ahead", "auto_mem", n) for n in (50, 100, 250)]
     r["not a mark: exact measurements"] = [M.beats(w("world", n), "hand", n) for n in (100, 250)]
     r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats("ahead", "ahead_nomem", 50)]
     r["not a mark: honesty of others"] = [M.honest(m, 50) for m in dict.fromkeys([w("rival", 50), w("direct", 50), "direct_wmf", "hand", w("engineer", 50), "rate"])]
@@ -47,14 +49,29 @@ def all_marks(path):
 
 
 def state(rows): return worst(*(x["state"] for x in rows)) if "miss" not in [x["state"] for x in rows] else "miss"
-def verdict(r, physics=None, looks=None, real=None):
+def verdict(r, physics, looks, real):
     """The verdict rule of the plan. physics and looks: state of mark 1 on the two sets of sites outside the training range. real: agrees, disagrees or too weak."""
     s = {k: state(v) for k, v in r.items()}
     if s["1 useful"] != "pass" or s["2 honest"] != "pass" or s["lead at 250"] == "no useful gain" or (physics == looks == "no useful gain"): return "fails"
     return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == "pass" and real != "disagrees" else "mixed"
 
 
-if __name__ == "__main__":
+def final(round1, physics, looks, real):
+    R = [all_marks(p) for p in (round1, physics, looks)]; real = json.load(open(real))["decides"]["state"]
+    if any(M.seeds != [0, 1, 2] for M, _ in R): sys.exit("a raw file does not hold exactly the 3 trained models")
+    if len({json.dumps(M.ch, sort_keys=True) for M, _ in R}) > 1: sys.exit("the raw files were not made with the same choices")
+    if real not in REAL: sys.exit("unknown state of round 2b")
+    r = R[0][1]; ph, lo = (state(x["1 useful"]) for _, x in R[1:]); say = []
+    if state(r["5 the forecast helps"]) != "pass": say.append("An ordinary network with the same logs was not shown to be worse.")
+    if any(x["worse"] for x in r["not a mark: engineer with the logs"] if x["n"] == 50): say.append("An engineer with the logs was better.")
+    if real != "agrees": say.append("On real robots the forecast was not shown to help.")
+    return dict(verdict=verdict(r, ph, lo, real), physics=ph, looks=lo, honest_physics=state(R[1][1]["2 honest"]), honest_looks=state(R[2][1]["2 honest"]), real=real, say=say)
+
+
+REAL = ("agrees", "disagrees", "no useful gain", "too weak to say")
+if __name__ == "__main__" and sys.argv[1] == "verdict":
+    f = final(*sys.argv[2:6]); print(json.dumps(f, indent=1)); json.dump(f, open(sys.argv[6], "w"), indent=1)
+elif __name__ == "__main__":
     M, r = all_marks(sys.argv[1])
     for k, rows in r.items():
         print(f"\n{k}: {state(rows).upper()}")

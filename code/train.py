@@ -1,49 +1,72 @@
 """train.py <stage> <seed> [source]      one thread per job is enough; run.py starts them in the right order
 
-eye      the world model's eye, from pictures only, no labels
-memory   the site memory and the forecast that uses it, on the fixed codes, no labels
-pixels   the direct rival's own eye, trained on the other sites' labels. It also learns to tell failed from held on the later pictures,
-         because its memory has to read those too.
-direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's eye), both,
-         hand (exact measurements), or wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast.
+eye      the world model's own eye, from pictures only, no labels
+pixels   the direct rival's own eye, trained on the other sites' labels. It also learns to tell failed from held on the later pictures, because its memory has to
+         read those too. source = a or b: trained on that half of the sites only
+codes    codes of every picture of one split. source = z_<split> (the world model: its own eye and DINOv2) or x_<split>, xa_<split>, xb_<split> (the direct network's eye)
+memory   the site memory and the forecast that uses it, on the fixed codes, no labels. source = nothing, or a or b for one half of the sites
+direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's code), both, hand (exact measurements), or
+         wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast. An eye that has learned the labels of a site makes that site
+         look too easy, so ownxa, ownxb, bothxa and bothxb use an eye trained on one half and learn from the other half. look.py averages the pair.
 head     turns the forecast into odds with the other sites' labels. The world model stays fixed.
-codes    codes of every picture of one split. source = z_<split> (the world model's eye) or x_<split> (the direct network's own eye)
+autoeye  the rival "label the logs yourself" with an eye of its own. The seed is not used; source = the split
 
-Every network keeps its best version on the practice sites. The world model and the direct network get the same number of steps.
-LAB=n uses the labels of only n of the other sites in the direct stage."""
+wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the full world model is used.
+Every network after the eyes is trained with each number of steps in LENGTHS, the same list for the world model's side and its rivals, and the version that does best on
+the practice sites is kept. LAB=n uses the labels of only n of the other sites in the direct stage. STEPS=n replaces the list (for quick tests)."""
 import os, sys, time, numpy as np, torch, torch.nn.functional as F
 from nets import *
 
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video"))
-STEPS = dict(eye=5000, pixels=5000, memory=4000, direct=4000, head=2000)
-SOURCES = ("own", "wm", "both", "hand", "wmf")
+STEPS = dict(eye=5000, pixels=5000, autoeye=3500)
+LENGTHS = dict(memory=(1000, 2000, 4000), direct=(400, 800, 1600), head=(400, 800, 1600))
 VIEWS = 4
 K, W, B = 200, 48, 256                                   # attempts that can be remembered, sites per step, attempts per step for the eyes
 dev = device(); bce = F.binary_cross_entropy_with_logits
 T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32, device=dev)
 pictures = lambda q: np.load(f"{RUN}/{q}_img.npy", mmap_mode="r")
 grab = lambda I, i, k: torch.from_numpy(I[i, k]).to(dev)   # I: attempts x 3 pictures
+lengths = lambda stage: [int(os.environ["STEPS"])] if "STEPS" in os.environ else LENGTHS[stage]
+
+
+def in_a(seed, n):
+    """Which of the n training sites are in half a."""
+    a = np.zeros(n, bool); a[np.random.default_rng(11 + seed).permutation(n)[:n // 2]] = True; return a
 
 
 def remember(n, some=None):
-    """Which past attempts are in memory: a fixed number, or a random number that is often small."""
-    if some is None: r = torch.rand(n, device=dev); some = torch.where(r < .1, 0 * r, torch.exp(torch.rand(n, device=dev) * np.log(K + 1)))[:, None]
+    """Which past attempts are in memory: a fixed number, or a random number (none, often few, often many)."""
+    if some is None: r, u = torch.rand(2, n, device=dev); some = torch.where(r < .1, 0 * r, torch.where(r < .55, torch.exp(u * np.log(K + 1)), 1 + u * K))[:, None]
     return (torch.arange(K, device=dev)[None] < some).expand(n, K)
 
 
-def codes_of(q, src):
-    """What a direct network sees: attempts x (before, after closing, end) x numbers. For the training sites there is a first axis with VIEWS versions."""
+def codes_of(q, src, tag):
+    """What a network sees: attempts x (before, after closing, end) x numbers. For the training sites there is a first axis with VIEWS versions."""
     if src == "hand": a = np.load(f"{RUN}/{q}.npz")["hand"][:, :, None]; return a[None] if q == "train" else a
-    return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in dict(own="x", wm="z", wmf="z", both="xz")[src]], -1)
+    eyes = dict(own="x", wm="z", wmf="z", both="x z", ownxa="xa", ownxb="xb", bothxa="xa z", bothxb="xb z")[src]; return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in eyes.split()], -1)
 
 
-def load_world():
-    w = World().to(dev).eval(); q = torch.load(f"{RUN}/memory_{tag}.pt", map_location=dev); w.read.load_state_dict(q["read"]); w.f.load_state_dict(q["f"]); return w.requires_grad_(False)
+def load_world(tag):
+    w = World().to(dev).eval(); q = torch.load(f"{RUN}/memory_{tag}.pt", map_location=dev); w.load_state_dict(q["w"]); return w.requires_grad_(False)
 
 
 def forecast(w, z, p, keep):
-    """The first K attempts are the memory, the rest are asked. Returns the forecast codes and the site code."""
-    c = w.read(torch.cat([z[:, :K].flatten(2), p[:, :K]], -1), keep); return *w.f(z[:, K:, 0], p[:, K:], c[:, None].expand(-1, z.shape[1] - K, -1)), c
+    """The first K attempts are the memory, the rest are asked. Returns the forecast codes."""
+    c = w.read(torch.cat([z[:, :K].flatten(2), p[:, :K]], -1), keep); return w.f(z[:, K:, 0], p[:, K:], c[:, None].expand(-1, z.shape[1] - K, -1))
+
+
+class Forecaster:
+    """The world model's forecasts for the stages that learn from them, both later pictures side by side."""
+    def __init__(s, seed, n): s.full, s.halves, s.a = load_world(f"s{seed}"), [load_world(f"s{seed}{h}") for h in "ab"], torch.from_numpy(in_a(seed, n)).to(dev)
+    def new(s, z, p, keep):
+        with torch.no_grad(): return torch.cat(forecast(s.full, z, p, keep), -1)
+    def unseen(s, i, z, p, keep):
+        """i: the training site of every row. Each site is forecast by the half model that never saw it."""
+        o = torch.empty(len(z), z.shape[1] - K, 2 * DW, device=dev)
+        with torch.no_grad(), torch.autocast("cpu", torch.bfloat16):
+            for w, r in zip(s.halves, (~s.a[i], s.a[i])):
+                if r.any(): o[r] = torch.cat(forecast(w, z[r], p[r], keep[r]), -1).float()
+        return o
 
 
 def shifted(x, same=1):
@@ -62,9 +85,10 @@ class Best:
         if v < s.v: s.v, s.at = v, it; torch.save(state(), s.path)
 
 
-def shuffled(*xs):
-    """A batch of sites with their attempts in random order. Codes come first and hold several versions of every site (other colours and shift); one is drawn per site."""
-    v = torch.randint(len(xs[0]), (W,), device=dev)[:, None]; i = torch.randint(len(xs[1]), (W,), device=dev)[:, None]; j = torch.rand(W, xs[1].shape[1], device=dev).argsort(1); return [xs[0][v, i, j], *(x[i, j] for x in xs[1:])]
+def shuffled(sites, z, *xs):
+    """A batch of the given sites with their attempts in random order. The codes z hold several versions of every site (other colours and shift); one is drawn per site.
+    The first thing returned says which sites were drawn."""
+    v = torch.randint(len(z), (W,), device=dev)[:, None]; i = sites[torch.randint(len(sites), (W,), device=dev)]; j = torch.rand(W, z.shape[2], device=dev).argsort(1); return [i, z[v, i[:, None], j], *(x[i[:, None], j] for x in xs)]
 
 
 def eye(n):
@@ -73,88 +97,116 @@ def eye(n):
     I = pictures("train").reshape(-1, 3, 64, 64, 3); V = np.array(pictures("practice")[:, :NV:12]).reshape(-1, 64, 64, 3); e = Eye().to(dev); ps, o, sch = adam(e.parameters(), 1e-3, n)
     for it in range(1, n + 1):
         x = shifted(torch.from_numpy(I[np.random.randint(len(I), size=B // 2)]).to(dev).flatten(0, 1), 3); a, b = e(torch.cat([coloured(x), coloured(x)])).chunk(2); step(F.mse_loss(a, b) + .025 * (sigreg(a) + sigreg(b)), ps, o, sch)
-        if it % 500 == 0:
+        if it % 500 == 0 or it == n:
             e.eval(); q = torch.from_numpy(V).to(dev)
             with torch.no_grad(): u, w = torch.cat([e(coloured(k)) for k in q.split(500)]), torch.cat([e(coloured(k)) for k in q.split(500)])
             e.train(); log(it, f"two versions differ by {F.mse_loss(a, b).item():.4f} in training, {F.mse_loss(u, w).item():.4f} on practice sites, spread {u.std(0).mean().item():.2f}"); torch.save(e.state_dict(), f"{RUN}/eye_{tag}.pt")
 
 
 def pixels(n):
-    I = pictures("train").reshape(-1, 3, 64, 64, 3); V = np.array(pictures("practice")[:, :NV:5, 0]).reshape(-1, 64, 64, 3); p, y, pv, yv = P.flatten(0, 1), Y.flatten(), PV[:, ::5].flatten(0, 1), YV[:, ::5].flatten()
-    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}.pt")
+    I = pictures("train").reshape(-1, 3, 64, 64, 3); pool = np.flatnonzero(np.repeat(half_of(src) if src else np.ones(len(Y), bool), Y.shape[1])); n = n // 2 if src else n; V = np.array(pictures("practice")[:, :NV:5, 0]).reshape(-1, 64, 64, 3); p, y, pv, yv = P.flatten(0, 1), Y.flatten(), PV[:, ::5].flatten(0, 1), YV[:, ::5].flatten()
+    e, f, g = Eye().to(dev), Trunk(DZ, 1, 0).to(dev), nn.Linear(DZ, 2).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters(), *g.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev); best = Best(f"{RUN}/pixels_{tag}{src}.pt")
     for it in range(1, n + 1):                             # 768 pictures a step, like the world model's eye: 512 before the grab, 256 after it
-        i, k = np.random.randint(len(I), size=2 * B), np.random.randint(len(I), size=B); h = np.arange(B) % 2; z = e(coloured(shifted(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)]))))
+        i, k = pool[np.random.randint(len(pool), size=2 * B)], pool[np.random.randint(len(pool), size=B)]; h = np.arange(B) % 2; z = e(coloured(shifted(torch.cat([grab(I, i, 0), grab(I, k, 1 + h)]))))
         loss = bce(f(z[:2 * B], p[i], none(2 * B))[:, 0], y[i]) + .5 * bce(g(z[2 * B:])[np.arange(B), h], y[k]); step(loss, ps, o, sch)
-        if it % 250 == 0:
+        if it % 250 == 0 or it == n:
             e.eval(); f.eval(); odds = lambda J, q: torch.cat([f(e(torch.from_numpy(a).to(dev)), b, none(len(b)))[:, 0] for a, b in zip(np.array_split(J, 8), q.tensor_split(8))]).sigmoid()
             with torch.no_grad(): v = ((odds(V, pv) - yv) ** 2).mean().item()
             best(v, it, lambda: dict(eye=e.state_dict(), f=f.state_dict()))
-            if it % 500 == 0:
-                j = np.arange(0, len(I), 38)
+            if it % 500 == 0 or it == n:
+                j = pool[::38]
                 with torch.no_grad(): t = ((odds(I[j, 0], p[j]) - y[j]) ** 2).mean().item()
                 log(it, f"Brier on training pictures {t:.4f}, on practice sites {v:.4f} (best {best.v:.4f} at {best.at})")
             e.train(); f.train()
 
 
-def memory(n):
-    Z, ZV = T(codes_of("train", "wm")), T(codes_of("practice", "wm")[:, :NV]); w = World().to(dev); ps, o, sch = adam([*w.read.parameters(), *w.f.parameters()], 6e-4, n); best = Best(f"{RUN}/memory_{tag}.pt")
-    def missed(z, p, k):
-        with torch.no_grad(): a, b, _ = forecast(w, z, p, remember(len(z), k)); return F.mse_loss(a, z[:, K:, 1]).item(), F.mse_loss(b, z[:, K:, 2]).item()
-    for it in range(1, n + 1):
-        z, p = shuffled(Z, P); a, b, _ = forecast(w, z, p, remember(W)); step(F.mse_loss(a, z[:, K:, 1]) + F.mse_loss(b, z[:, K:, 2]), ps, o, sch)
-        if it % 200 == 0:
-            r = [missed(ZV, PV, k) for k in (0, 50, 200)]; best(sum(r[1]) + sum(r[2]), it, lambda: dict(read=w.read.state_dict(), f=w.f.state_dict()))
-            if it % 1000 == 0: tr = missed(Z[0, ::8], P[::8], 50); log(it, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best at {best.at}")
+def memory():
+    Z, ZV = T(codes_of("train", "wm", tag)), T(codes_of("practice", "wm", tag)[:, :NV]); sites = torch.from_numpy(np.flatnonzero(half_of(src)) if src else np.arange(len(Y))).to(dev); best = Best(f"{RUN}/memory_{tag}{src}.pt")
+    for n in lengths("memory"):
+        again(n); w = World().to(dev); again(n + 1); ps, o, sch = adam(w.parameters(), 6e-4, n)
+        def missed(z, p, k):
+            with torch.no_grad(): a, b = forecast(w, z, p, remember(len(z), k)); return F.mse_loss(a, z[:, K:, 1]).item(), F.mse_loss(b, z[:, K:, 2]).item()
+        for it in range(1, n + 1):
+            _, z, p = shuffled(sites, Z, P); a, b = forecast(w, z, p, remember(W)); step(F.mse_loss(a, z[:, K:, 1]) + F.mse_loss(b, z[:, K:, 2]), ps, o, sch)
+            if it % 200 == 0 or it == n:
+                r = [missed(ZV, PV, k) for k in (0, 50, 200)]; best(sum(r[1]) + sum(r[2]), (n, it), lambda: dict(w=w.state_dict()))
+                if it % (n // 2) == 0: tr = missed(Z[0, sites[::8]], P[sites[::8]], 50); log(it, "of", n, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best {best.v:.4f} at {best.at}")
 
 
-def direct(n, src):
-    Z, ZV = T(codes_of("train", src)), T(codes_of("practice", src)[:, :NV]); ST = Z.shape[1]; lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); q = np.sort(np.random.default_rng(5 + seed).permutation(ST)[:lab]); w = load_world() if src == "wmf" else None
-    m, s = Z[..., 0, :].mean((0, 1, 2)), Z[..., 0, :].std((0, 1, 2)) + 1e-3; am, sd = (Z[..., 1:, :].mean((0, 1, 2)).flatten(), Z[..., 1:, :].std((0, 1, 2)).flatten() + 1e-3) if w else (None, None); Z, y, p = Z[:, q], Y[q], P[q]; layers = int(os.environ.get("LAYERS", 3))
-    d = Direct(Z.shape[-1], src != "hand", 2 * DZ if w else 0, layers).to(dev); ps, o, sch = adam(d.parameters(), 5e-4, n); best = Best(f"{RUN}/direct_{name}.pt")
-    for g in o.param_groups: g["weight_decay"] = .03
-    def ask(z, p, y, keep):
-        more = None
-        if w:
-            with torch.no_grad(), torch.autocast("cpu", torch.bfloat16, enabled=torch.is_grad_enabled()): a, b, _ = forecast(w, z, p, keep); more = (torch.cat([a, b], -1) - am) / sd
-        zn = (z - m) / s; return d(zn[:, K:, 0], p[:, K:], zn[:, :K], p[:, :K], y[:, :K], keep, more)
-    for it in range(1, n + 1):
-        zb, pb, yb = shuffled(Z, p, y); step(bce(ask(zb, pb, yb, remember(W)), yb[:, K:]), ps, o, sch)
-        if it % 200 == 0:
-            d.eval()
-            with torch.no_grad(): r = [((ask(ZV, PV, YV, remember(len(ZV), k)).sigmoid() - YV[:, K:]) ** 2).mean().item() for k in (0, 50, 200)]
-            d.train(); best(r[1] + r[2], it, lambda: dict(d=d.state_dict(), m=m, s=s, am=am, sd=sd, layers=layers))
-            if it % 1000 == 0: log(name, it, "practice sites, Brier with 0, 50, 200 past attempts:", *("%.4f" % x for x in r), f"| best sum {best.v:.4f} at {best.at}")
+def direct():
+    Z, ZV = T(codes_of("train", src, tag)), T(codes_of("practice", src, tag)[:, :NV]); ST = len(Y); lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); layers = int(os.environ.get("LAYERS", 3)); fc = Forecaster(seed, ST) if src == "wmf" else None
+    q = np.random.default_rng(5 + seed).permutation(ST)[:lab]; q = q[~half_of(src[-1])[q]] if src[-2:] in ("xa", "xb") else q; q = torch.from_numpy(np.sort(q)).to(dev); best = Best(f"{RUN}/direct_{name}.pt")                       # an eye of one half goes with the labels of the other half
+    m, s = Z[:, q].mean((0, 1, 2)), Z[:, q].std((0, 1, 2)) + 1e-3; am, sd = (m[1:].flatten(), s[1:].flatten()) if fc else (None, None)
+    for n in lengths("direct"):
+        again(n); d = Direct(Z.shape[-1], src != "hand", 2 * DW if fc else 0, layers).to(dev); again(n + 1); ps, o, sch = adam(d.parameters(), 5e-4, n)                                                   # the same random numbers for every source, so wm and wmf see the same batches
+        for g in o.param_groups: g["weight_decay"] = .03
+        def ask(z, p, y, keep, i=None):
+            more = None if fc is None else ((fc.new(z, p, keep) if i is None else fc.unseen(i, z, p, keep)) - am) / sd; zn = (z - m) / s; return d(zn[:, K:, 0], p[:, K:], zn[:, :K], p[:, :K], y[:, :K], keep, more)
+        for it in range(1, n + 1):
+            i, zb, pb, yb = shuffled(q, Z, P, Y); step(bce(ask(zb, pb, yb, remember(W), i), yb[:, K:]), ps, o, sch)
+            if it % 100 == 0 or it == n:
+                d.eval()
+                with torch.no_grad(): r = [((ask(ZV, PV, YV, remember(len(ZV), k)).sigmoid() - YV[:, K:]) ** 2).mean().item() for k in (0, 50, 200)]
+                d.train(); best(r[1] + r[2], (n, it), lambda: dict(d=d.state_dict(), m=m, s=s, am=am, sd=sd, layers=layers))
+                if it % (n // 2) == 0: log(name, it, "of", n, "practice sites, Brier with 0, 50, 200 past attempts:", *("%.4f" % x for x in r), f"| best sum {best.v:.4f} at {best.at}")
 
 
-def head(n):
-    Z, ZV = T(codes_of("train", "wm")), T(codes_of("practice", "wm")[:, :NV]); w = load_world()
-    def feats(z, p, keep):
-        with torch.no_grad(): a, b, c = forecast(w, z, p, keep); x = torch.cat([a, b, p[:, K:]], -1); return dict(ahead=x, all=torch.cat([x, z[:, K:, 0], c[:, None].expand(-1, x.shape[1], -1)], -1))
-    H = {k: reader(d).to(dev) for k, d in READERS.items()}; O = {k: adam(h.parameters(), 1e-3, n) for k, h in H.items()}; best = {k: Best(f"{RUN}/head_{k}_{tag}.pt") for k in H}
-    for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
-    for it in range(1, n + 1):
-        z, p, y = shuffled(Z, P, Y); x = feats(z, p, remember(W))
-        for k, h in H.items(): step(bce(h(x[k])[..., 0], y[:, K:]), *O[k])
-        if it % 200 == 0:
-            xs = [feats(ZV, PV, remember(len(ZV), k)) for k in (0, 50, 200)]
-            for k, h in H.items():
-                h.eval()
-                with torch.no_grad(): r = [((h(x[k])[..., 0].sigmoid() - YV[:, K:]) ** 2).mean().item() for x in xs]
-                h.train(); best[k](r[1] + r[2], it, h.state_dict)
-                if it % 1000 == 0: log(k, it, "practice sites, Brier with 0, 50, 200 past attempts:", *("%.4f" % v for v in r), f"| best sum {best[k].v:.4f} at {best[k].at}")
+def head():
+    Z, ZV = T(codes_of("train", "wm", tag)), T(codes_of("practice", "wm", tag)[:, :NV]); fc = Forecaster(seed, len(Y)); every = torch.arange(len(Y), device=dev); best = {k: Best(f"{RUN}/head_{k}_{tag}.pt") for k in READERS}
+    def feats(z, p, keep, i=None): x = torch.cat([fc.new(z, p, keep) if i is None else fc.unseen(i, z, p, keep), p[:, K:]], -1); return dict(ahead=x, all=torch.cat([x, z[:, K:, 0]], -1))
+    for n in lengths("head"):
+        again(n); H = {k: reader(d).to(dev) for k, d in READERS.items()}; O = {k: adam(h.parameters(), 1e-3, n) for k, h in H.items()}
+        for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
+        for it in range(1, n + 1):
+            i, z, p, y = shuffled(every, Z, P, Y); x = feats(z, p, remember(W), i)
+            for k, h in H.items(): step(bce(h(x[k])[..., 0], y[:, K:]), *O[k])
+            if it % 100 == 0 or it == n:
+                xs = [feats(ZV, PV, remember(len(ZV), k)) for k in (0, 50, 200)]
+                for k, h in H.items():
+                    h.eval()
+                    with torch.no_grad(): r = [((h(x[k])[..., 0].sigmoid() - YV[:, K:]) ** 2).mean().item() for x in xs]
+                    h.train(); best[k](r[1] + r[2], (n, it), h.state_dict)
+                    if it == n: log(k, it, "of", n, "practice sites, Brier with 0, 50, 200 past attempts:", *("%.4f" % v for v in r), f"| best sum {best[k].v:.4f} at {best[k].at}")
+
+
+def dino_codes(q):
+    """The 64 strongest directions of the DINOv2 features, scaled with the training sites. No labels."""
+    D = np.load(f"{RUN}/dino_all_{q}.npy", mmap_mode="r"); f = f"{RUN}/dino_pca.npz"
+    if not os.path.exists(f):
+        X = np.load(f"{RUN}/dino_all_train.npy", mmap_mode="r")[0, :, ::8].reshape(-1, 768).astype(np.float64); m = X.mean(0); e, V = np.linalg.eigh(np.cov((X - m).T)); np.savez(f"{RUN}/dino_pca.{os.getpid()}.npz", m=m, V=V[:, ::-1][:, :DZ] / np.sqrt(e[::-1][:DZ]), kept=e[::-1][:DZ].sum() / e.sum()); os.replace(f"{RUN}/dino_pca.{os.getpid()}.npz", f)
+    a = np.load(f); return np.concatenate([((x.reshape(-1, 768) - a["m"]) @ a["V"]).astype(np.float32) for x in np.array_split(D.reshape(-1, 768), 64)]).reshape(*D.shape[:-1], DZ)
 
 
 def codes(src):
-    name, q = src.split("_"); s = torch.load(f"{RUN}/{dict(z='eye', x='pixels')[name]}_{tag}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s)); views = VIEWS if q == "train" else 1; o = []
+    name, q = src.split("_"); s = torch.load(f"{RUN}/{'eye' if name == 'z' else 'pixels'}_{tag}{name[1:]}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s)); views = VIEWS if q == "train" else 1; o = []; n = len(pictures(q)); a = in_a(seed, n); skip = {"xa": a, "xb": ~a}.get(name, a & False) if q == "train" else np.zeros(n, bool)      # an eye of one half is never used on its own sites
     with torch.no_grad():
         for v in range(views):                             # version 0 is the real picture; the others change a whole site at once, as if it were another site
-            o.append(np.stack([torch.cat([e(b) for b in (lambda x: coloured(shifted(x, len(x)), len(x)) if v else x)(torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev)).split(600)]).view(-1, 3, DZ).cpu().numpy() for site in pictures(q)]))
-    np.save(f"{RUN}/{name}_{q}_{tag}.npy", np.stack(o) if q == "train" else o[0]); log(src, "saved")
+            o.append(np.stack([np.zeros((len(site), 3, DZ), np.float32) if skip[i] else torch.cat([e(b) for b in (lambda x: coloured(shifted(x, len(x)), len(x)) if v else x)(torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev)).split(600)]).view(-1, 3, DZ).cpu().numpy() for i, site in enumerate(pictures(q))]))
+    o = np.stack(o)
+    if name == "z": d = dino_codes(q); o = np.concatenate([o, d[np.arange(views) % len(d)] if q == "train" else d[None]], -1)
+    np.save(f"{RUN}/{name}_{q}_{tag}.npy", o if q == "train" else o[0]); log(src, "saved", o.shape)
+
+
+def autoeye(n):
+    """Picture before the grab + plan -> failed or not, for the labels that auto.py guessed from local attempts. One output per scored site, question and pick."""
+    G = np.load(f"{RUN}/auto_labels_{src}.npy", mmap_mode="r"); G = G.reshape(len(G), -1); I = pictures("train").reshape(-1, 3, 64, 64, 3); p = P.flatten(0, 1); D = np.load(f"{RUN}/{src}.npz"); Q, PQ = pictures(src), plan_in(T(D["plan"])); e, f = Eye().to(dev), Trunk(DZ, G.shape[1], 0).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev)
+    keep = []; at = [n * k // 7 for k in range(1, 8)]
+    for it in range(1, n + 1):
+        i = np.random.randint(len(I), size=2 * B); z = e(coloured(shifted(grab(I, i, 0)))); step(bce(f(z, p[i], none(2 * B)), T(G[np.sort(i)])[torch.from_numpy(np.argsort(np.argsort(i))).to(dev)]), ps, o, sch)
+        if it in at:
+            e.eval(); f.eval()
+            with torch.no_grad(): keep.append(np.stack([f(e(torch.from_numpy(np.array(Q[s, :, 0])).to(dev)), PQ[s], none(PQ.shape[1])).view(PQ.shape[1], 2, -1, len(Q))[..., s].cpu().numpy() for s in range(len(Q))]))
+            e.train(); f.train(); log(it, "of", n)
+    np.savez(f"{RUN}/autoeye_{src}.npz", at=np.array(at), odds=np.stack(keep).astype(np.float32))                                 # moments x sites x attempts x questions x picks
+
+
+def half_of(h): a = in_a(seed, len(Y)); return a if h == "a" else ~a
+def again(n): torch.manual_seed(100000 * (seed + 1) + n); np.random.seed(100000 * (seed + 1) + n)
 
 
 if __name__ == "__main__":
-    stage, seed = sys.argv[1], int(sys.argv[2]); src = sys.argv[3] if len(sys.argv) > 3 else ""; tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[{stage} {tag}] {time.time() - t0:5.0f}s", *a, flush=True)
-    r = 1000 * seed + 10 * ["eye", "memory", "pixels", "direct", "head", "codes"].index(stage) + (SOURCES.index(src) if src in SOURCES else 0); torch.manual_seed(r); np.random.seed(r)
+    stage = sys.argv[1]; src = sys.argv[3] if len(sys.argv) > 3 else ""; seed = int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[{stage} {tag} {src}] {time.time() - t0:5.0f}s", *a, flush=True); again(10 * ["eye", "memory", "pixels", "direct", "head", "codes", "autoeye"].index(stage) + 5 * (src[:1] == "b"))
     if stage == "codes": codes(src); sys.exit()
-    D, V = np.load(f"{RUN}/train.npz"), np.load(f"{RUN}/practice.npz"); NV = int(V["NA"]); P, Y, PV, YV = plan_in(T(D["plan"])), T(D["fail"]), plan_in(T(V["plan"][:, :NV])), T(V["fail"]); n = int(os.environ.get("STEPS", STEPS[stage]))
-    dict(eye=eye, pixels=pixels, memory=memory, head=head).get(stage, lambda n: direct(n, src))(n)
+    D, V = np.load(f"{RUN}/train.npz"), np.load(f"{RUN}/practice.npz"); NV = int(V["NA"]); P, Y, PV, YV = plan_in(T(D["plan"])), T(D["fail"]), plan_in(T(V["plan"][:, :NV])), T(V["fail"])
+    if stage in STEPS: dict(eye=eye, pixels=pixels, autoeye=autoeye)[stage](int(os.environ.get("STEPS", STEPS[stage])))
+    else: dict(memory=memory, direct=direct, head=head)[stage]()

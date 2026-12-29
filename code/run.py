@@ -1,24 +1,37 @@
 """run.py <train|practice|test|physics|looks>      starts the jobs of one step in the right order, four at a time with one thread each
 train      everything that is trained, and the codes of the training and practice recordings
-<split>    codes, DINOv2 features, network outputs and the ordinary methods for that split. Recordings come from gen.py, scores from score.py.
+<split>    codes, network outputs and the ordinary methods for that split. Recordings come from gen.py, scores from score.py.
 A job that has finished leaves <name>.done in $RUN/log and is not run again."""
 import os, sys, time, subprocess
 RUN = os.environ["RUN"]; HERE = os.path.dirname(os.path.abspath(__file__)); LOG = f"{RUN}/log"; os.makedirs(LOG, exist_ok=True); SLOTS = int(os.environ.get("SLOTS", 4)); J = {}
 def job(name, cmd, *needs): J[name] = (cmd, needs)
 what = sys.argv[1]
+PARTS = 4                                                  # the DINOv2 codes of the training pictures are made in four parts
 if what == "train":
+    for k in range(PARTS): job(f"dino_all_train_{k}", f"dino.py train all {k} {PARTS}")
+    job("dino_all_practice", "dino.py practice all"); dino = [f"dino_all_train_{k}" for k in range(PARTS)] + ["dino_all_practice"]
     for s in (0, 1, 2): job(f"eye_{s}", f"train.py eye {s}")
     for s in (0, 1, 2):
-        for q in ("train", "practice"): job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}"); job(f"x_{q}_{s}", f"train.py codes {s} x_{q}", f"pixels_{s}")
-        z, x = (f"z_train_{s}", f"z_practice_{s}"), (f"x_train_{s}", f"x_practice_{s}"); job(f"memory_{s}", f"train.py memory {s}", *z); job(f"pixels_{s}", f"train.py pixels {s}")
-        job(f"wmf_{s}", f"train.py direct {s} wmf", f"memory_{s}"); job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"both_{s}", f"train.py direct {s} both", *z, *x); job(f"head_{s}", f"train.py head {s}", f"memory_{s}"); job(f"hand_{s}", f"train.py direct {s} hand")
+        for h in "ab": job(f"pixels_{s}{h}", f"train.py pixels {s} {h}")
+    for s in (0, 1, 2):
+        for q in ("train", "practice"):
+            job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}", *dino)
+            for h in "ab": job(f"x{h}_{q}_{s}", f"train.py codes {s} x{h}_{q}", f"pixels_{s}{h}")
+        z = (f"z_train_{s}", f"z_practice_{s}"); x = {h: (f"x{h}_train_{s}", f"x{h}_practice_{s}") for h in "ab"}; m = [f"memory_{s}{h}" for h in ("", "a", "b")]
+        for h in ("", "a", "b"): job(f"memory_{s}{h}", f"train.py memory {s} {h}", *z)
+        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand")
+        for h in "ab": job(f"ownx{h}_{s}", f"train.py direct {s} ownx{h}", *x[h]); job(f"bothx{h}_{s}", f"train.py direct {s} bothx{h}", *x[h], *z)
     job("dino_train", "dino.py train"); job("dino_practice", "dino.py practice")
 else:
+    new = what != "practice"                               # the practice codes were already made in the training step
+    if new: job(f"dino_{what}", f"dino.py {what}"); job(f"dino_all_{what}", f"dino.py {what} all")
     for s in (0, 1, 2):
-        for c in "zx" if what != "practice" else "": job(f"{c}_{what}_{s}", f"train.py codes {s} {c}_{what}")
-        ready = [] if what == "practice" else [f"z_{what}_{s}", f"x_{what}_{s}"]; job(f"look_{what}_{s}", f"look.py {what} {s}", *ready); job(f"auto_{what}_{s}", f"auto.py {what} {s}", f"look_{what}_{s}")
-    job(f"engineer_{what}", f"engineer.py {what}", *([] if what == "practice" else [f"z_{what}_{s}" for s in (0, 1, 2)]))
-    if what != "practice": job(f"dino_{what}", f"dino.py {what}")
+        codes = []
+        if new:
+            for c in ("z", "xa", "xb"): job(f"{c}_{what}_{s}", f"train.py codes {s} {c}_{what}", f"dino_all_{what}"); codes.append(f"{c}_{what}_{s}")
+        job(f"look_{what}_{s}", f"look.py {what} {s}", *codes); job(f"auto_{what}_{s}", f"auto.py {what} {s}", f"look_{what}_{s}")
+    job(f"autoeye_{what}", f"train.py autoeye 0 {what}", f"auto_{what}_0"); job(f"auto_own_{what}", f"auto.py {what} 0 own", f"autoeye_{what}")
+    job(f"engineer_{what}", f"engineer.py {what}", *([f"z_{what}_{s}" for s in (0, 1, 2)] if new else []))
 done = lambda n: os.path.exists(f"{LOG}/{n}.done"); going = {}; bad = set(); elsewhere = [e for e in os.environ.get("ELSEWHERE", "").split(",") if e]      # ELSEWHERE: jobs already started by hand; they count as busy until their .done file appears
 while True:
     for n, p in list(going.items()):

@@ -26,25 +26,30 @@ In round 1 a new site is a fresh draw from the **same ranges** as the training s
 
 Every attempt has a picture before, after closing and at the end, and whether it failed. The outcomes and true odds of scored grabs are in a separate truth file that only `score.py` opens, and their later pictures are blanked out.
 
-**The world model** (`code/nets.py`, `code/train.py`): a small JEPA in two steps, like V-JEPA 2-AC. First an eye learns to turn a picture into a hidden code: two versions of a picture in other colours must get the same code, and codes must be spread evenly. Then, with the eye fixed, a second network forecasts the codes after closing and at the end from the code before, the plan and a memory of past attempts at the site. It is trained on the other sites without any labels. 3 models with different random starts.
+**The world model** (`code/nets.py`, `code/train.py`): a small JEPA in two steps, like V-JEPA 2-AC and DINO-WM.
+
+1. **The code of a picture** has two halves. 64 numbers come from an eye of its own, trained here: two versions of a picture in other colours must get the same code, and codes must be spread evenly. The other 64 come from DINOv2, a large frozen picture model.
+2. **The forecast.** With the eyes fixed, a second network forecasts the codes after closing and at the end from the code before, the plan and a memory of past attempts at the site. At a new site its average miss on the local attempts is taken off, which needs no labels.
+
+It is trained on the other sites without any labels. 3 models with different random starts.
 
 ### What gets compared, each with the same 50, 100 or 250 local attempts
 
 *Labels only from the local site* (the draft idea):
 
 1. **Doing nothing:** the site's own failure rate, pulled towards the other sites' rate.
-2. **Simplest fix:** a small Bayesian classifier on the picture before the grab plus the plan. The picture is described by the world model's own code, by DINOv2 on the whole picture, or by DINOv2 on a close-up turned to the planned grab.
-3. **Label the logs yourself** (`code/auto.py`): learn from the local attempts what a failed ending looks like, let that label all 76,800 recordings from the other sites, and train an ordinary network on them. It uses the same recordings as the world model, but no forecast. One version also gets the world model's site memory, so the forecast is the only thing it lacks.
+2. **Simplest fix:** a small Bayesian classifier on the plan alone, or on the picture before the grab plus the plan. The picture is described by the world model's own code, by DINOv2 on the whole picture, or by DINOv2 on a close-up turned to the planned grab.
+3. **Label the logs yourself** (`code/auto.py`): learn from the local attempts what a failed ending looks like, let that label all 76,800 recordings from the other sites, and train an ordinary network on them. It uses the same recordings as the world model, but no forecast. Endings may be read from the world model's codes or from DINOv2. Four versions: the plan alone, the plan and the world model's code of the picture, an eye of its own, and one that also gets the world model's site memory, so the forecast is the only thing it lacks.
 4. **Engineer with a tape measure:** the small classifier on 21 exact measurements (how far off centre, how wide where the fingers close, and so on). Generous, because a real engineer has to estimate them.
-5. **World model:** the small classifier on the forecast codes, or a reader that learns what failure looks like in the real later pictures and is applied to the forecast.
+5. **World model:** the small classifier on the forecast codes; or a reader that learns what failure looks like in the real later pictures and is applied to the forecast; or method 3 with the site memory and the forecast on top.
 
 *Labels from the other sites too* (what a company with logs would do):
 
-6. **Direct network:** the same steps and data as the world model, but trained to say the failure odds. It has its own eye, the world model's eye or both, with and without a memory of labelled local attempts. Also a network with a hidden code per site that is worked out from the local labels with Bayes' rule.
-7. **Direct network + forecast:** exactly the direct network on the world model's eye, plus the forecast of the asked grab. The forecast is the only difference.
+6. **Direct network:** the same parts and data as the world model, but trained to say the failure odds. It has its own eye, the world model's code or both, with and without a memory of labelled local attempts. An eye that has learned a site's labels makes that site look too easy to the next network. So its own eye is trained on half of the other sites and the memory network on the other half, then the halves are swapped and the two answers averaged. Also a network with a hidden code per site that is worked out from the local labels with Bayes' rule.
+7. **Direct network + forecast:** exactly the direct network on the world model's code, plus the forecast of the asked grab. The forecast is the only difference: both see the same batches in the same order. While it learns, every site is forecast by a world model that never saw that site.
 8. **Engineer with the logs** (`code/engineer.py`): boosted trees, the memory network and the Bayes-rule network on exact measurements, also after correcting for the aim error seen on local attempts. This is the best an engineer could do here.
 
-Methods 3 and 6 to 8 may get the same two-number correction from the local attempts, unless they already use the local labels with Bayes' rule. Every setting, and **one winner per group and number of attempts**, is picked on the practice sites and written to `code/choices.json` before freezing. Only those winners count for the marks. Tried per number of attempts: 320 settings for the world model, 199 for doing nothing and the small classifiers, 10 for "label the logs yourself" plus 72 for its labeller, 36 for the direct networks. For scale: the true odds themselves, and the world model with another site's memory.
+Methods 3 and 6 to 8 may get the same two-number correction from the local attempts, unless they already use the local labels with Bayes' rule. Every setting, and **one winner per group and number of attempts**, is picked on the practice sites and written to `code/choices.json` before freezing. Only those winners count for the marks. Every network after the eyes is trained with three different numbers of steps, the same list for both sides, and the best moment on the practice sites is kept. Tried per number of attempts: 581 settings for the world model, 311 for doing nothing and the small classifiers, 20 for "label the logs yourself" plus 144 for its labeller, 36 for the direct networks. For scale: the true odds themselves, and the world model with another site's memory.
 
 ### Pass marks
 
@@ -80,12 +85,14 @@ If mark 5 is not passed, the first line of the results says that an ordinary net
 
 Marks 1 and 2 are worked out again on each set.
 
-**2b. Real robots** (supports, can turn "holds" into "mixed" but nothing into "fails"). [RoboArena](https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026) (MIT licence, no login) has 10,783 real attempts by robot policies, with a success label for each; 89% fail. Where the robot stands explains only about 2% of the outcome there, so it can't test adapting to a site. It can test whether **a forecast from the first picture helps on real robots at a held-out site**. The details get frozen separately before any picture-based method is scored on a test site:
+**2b. Real robots** (supports, can turn "holds" into "mixed" but nothing into "fails"). [RoboArena](https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026) (MIT licence, no login) has 10,783 real attempts by robot policies, with a success label for each; 89% fail. 7,086 of them are used, because only 560 of FrodoBots' sessions were drawn. Where the robot stands explains only about 2% of the outcome there, so it can't test adapting to a site. It can test whether **a forecast from the first picture helps on real robots at a held-out site**. The forecaster here is a small network on DINOv2 codes, not the world model of round 1. This part is frozen separately, with its own line, before any picture-based method is scored on a test site:
 
-- FrodoBots (560 sessions) is the practice site. Test sites, held out one at a time: Berkeley, Austin, Montreal, Yonsei, UPenn, Stanford and NVIDIA. Washington is reported but not counted.
-- Local attempts are the earliest whole sessions, until 50 or 100 attempts. All later sessions are scored.
+- FrodoBots (560 sessions) is the practice site. Test sites, held out one at a time: Berkeley, Austin, Montreal, Yonsei, UPenn, Stanford and NVIDIA. Washington is too small to use.
+- Local attempts are two from each of the earliest sessions, until there are 50 or 100. All later sessions are scored.
 - Allowed: the first picture, the instruction and which policy runs. Banned: length, moves, file size, wrist view, notes, and anything from the same session.
-- A t interval over the 7 sites, each weighted equally. "Agrees" if it is above zero, "disagrees" if it is below zero or within 0.007 of zero on both sides, "too weak to say" otherwise.
+- **What decides:** "less than half done", 50 local attempts, averaged over 3 random starts. A straight line learned from the other sites' labels on the first picture, the instruction and the policy's average, with and without the forecast.
+- **How much there is to win** is measured with the real later pictures in place of the forecast. On FrodoBots they hardly help to tell success, which is why success doesn't decide. The least gain that counts is a quarter of what they gain on FrodoBots.
+- A t interval over the 7 sites, each weighted equally. "Agrees" if it is above zero and the average gain is large enough, "disagrees" if it is below zero, "no useful gain" if it stays below the least gain that counts, "too weak to say" otherwise. If it agrees but does not beat the table of policy averages, the results say so.
 
 ## Limits known before the start
 
@@ -113,3 +120,12 @@ Marks 1 and 2 are worked out again on each set.
 - 29 December 2026, 05:00 UTC, before any test: the direct network's own eye learned the training pictures by heart (Brier 0.138 on them, 0.216 on practice sites). It now trains with changed colours, brightness and small shifts, so that the rival isn't crippled. The world model's eye showed no such gap and is unchanged.
 - 29 December 2026, 06:25 UTC, before any test: the first world models had learned by heart how single training grabs ended. Their forecasts missed 0.003 on training sites and 0.027 on practice sites. Any network trained on such forecasts trusts them too much. The world model's eye now gets the same picture variation as the rival's eye, and all later stages see four versions of every training site. Both sides were restarted or continue on equal terms. The first models are not used.
 - 29 December 2026, 06:55 UTC, before any test: the world model's eye was changed. Trained together with the forecast, it dropped whatever is hard to forecast, which here is how the grab ended. On practice sites, failed or held could be read from its code of the end picture only 60% right, no better than always saying "held". The direct network's eye allows 99.5%. Three label-free ways to train the eye were tried for 1,000 steps and judged on practice sites: independent colours per picture (64% right), matching two versions plus a little forecasting (81%), and matching two versions alone (87%). The last one is used.
+- 29 December 2026, 08:05 UTC, before any test: three more reviewers read the code written since the first check, and others tried to prove them wrong. Training was stopped and most of it starts again. What changed:
+  - **Rival 3 was too weak.** It could read endings only through the world model's own eye, which is right 66% of the time from 50 labels. DINOv2 is right 85% of the time. It may now use DINOv2, has a version with the plan alone and one with its own eye, and can stop training earlier.
+  - **The world model gets DINOv2 as well,** as half of its code. Its own eye had the same weakness, and giving DINOv2 only to the rival would be unfair the other way round. It may also use the trick of rival 3 with the forecast on top.
+  - **Training length.** The direct networks learned the training grabs by heart within 600 of 4,000 steps. Networks after the eyes now try three lengths each.
+  - **Half and half.** The direct network's own eye had seen the labels it was later trained on, and the forecasts for training sites came from a world model that had seen those sites. Both now use halves.
+  - The memory network and its twin with the forecast now see the same batches. Large memories are drawn more often.
+  - The plan-only classifier was missing. It beats the ones with a picture on practice sites (0.2094 against 0.2108 at 50 attempts).
+  - The lock on the test sites is tighter: the choices must be those of the commit that froze the plan, a deleted result can't be opened again, and dry runs can't use the real models. The verdict rule now runs from the saved files.
+  - **Round 2b was nearly impossible to pass.** On FrodoBots even the real later pictures improve the odds of success by only about 0.001, against a margin of 0.007. It now decides on "less than half done", the networks there are replaced by a straight line that does better, and only a shown harm lowers the verdict. This makes "holds" easier to reach than the first draft did.

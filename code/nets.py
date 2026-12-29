@@ -1,9 +1,10 @@
 """The world model (a small JEPA) and its direct rival.
-World model: picture -> hidden code z. From the code before the grab and the planned move it forecasts the code after closing (z1) and at the end (z2). No pictures are drawn and no labels are used.
+World model: picture -> hidden code z: 64 numbers from an eye of its own and 64 from a large frozen picture model (DINOv2, as in DINO-WM and V-JEPA 2-AC). From the code before the grab and the planned move it forecasts the code after closing (z1) and at the end (z2). No pictures are drawn and no labels are used.
 Memory: a reader turns past attempts at a site into one short code c that the forecast may use.
 Direct rival: the same parts and sizes, but it forecasts the failure odds themselves."""
 import torch, torch.nn as nn, torch.nn.functional as F
-DZ, DC, DP = 64, 64, 8
+DZ, DC, DP = 64, 64, 8                                     # numbers from one eye, in the site memory, in the plan
+DW = 2 * DZ                                               # numbers in the world model's code of a picture
 
 
 def half(x):
@@ -40,7 +41,7 @@ class Trunk(nn.Module):
 
 
 class Forecast(nn.Module):
-    def __init__(s, dc=DC): super().__init__(); s.a = Trunk(DZ, DZ, dc); s.b = Trunk(DZ, DZ, dc)
+    def __init__(s, dc=DC): super().__init__(); s.a = Trunk(DW, DW, dc); s.b = Trunk(DW, DW, dc)
     def forward(s, z, p, c): z1 = z + s.a(z, p, c); return z1, z1 + s.b(z1, p, c)
 
 
@@ -61,7 +62,7 @@ class Reader(nn.Module):
 
 
 class World(nn.Module):
-    def __init__(s): super().__init__(); s.eye = Eye(); s.read = Reader(3 * DZ + DP); s.f = Forecast()
+    def __init__(s): super().__init__(); s.read = Reader(3 * DW + DP); s.f = Forecast()
 class Direct(nn.Module):
     """Same reader and trunk. Its past attempts also carry the label. Works on codes of the picture before (and after, for past attempts).
     more > 0: the asked grab also comes with that many extra numbers. That is how the world model's forecast is handed to an otherwise identical network."""
@@ -71,7 +72,7 @@ class Direct(nn.Module):
         return s.f(z0 if more is None else torch.cat([z0, more], -1), p, c[:, None].expand(-1, z0.shape[1], -1))[..., 0]
 
 
-READERS = dict(ahead=2 * DZ + DP, all=3 * DZ + DP + DC)       # a reader sees the forecast and the plan; "all" also the picture before the grab and the site code
+READERS = dict(ahead=2 * DW + DP, all=3 * DW + DP)            # a reader sees the forecast and the plan; "all" also the picture before the grab
 def reader(d): return nn.Sequential(nn.Linear(d, 384), nn.GELU(), nn.Dropout(.1), nn.Linear(384, 384), nn.GELU(), nn.Dropout(.1), nn.Linear(384, 1))
 
 

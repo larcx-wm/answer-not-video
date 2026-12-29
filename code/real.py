@@ -2,10 +2,14 @@
 real.py test          round 2b: holds out the other sites one at a time with those settings, and writes results/round2b_real.json
 
 Real attempts by robot policies (RoboArena). Before an attempt a method knows the first picture, the instruction and which policy will run.
-Local attempts: the earliest whole sessions at the held-out site, until there are 50 or 100. All later sessions there are scored.
-World model: forecasts the DINOv2 codes of three later frames, trained on the other sites without labels.
-Outcomes: success (main), and "less than half done" as one judge scored it (second)."""
+Local attempts: two from each of the earliest sessions at the held-out site, until there are 50 or 100. All sessions after those are scored.
+World model: a small network that forecasts the DINOv2 codes of three later frames, trained on the other sites without labels. It is not the world model of round 1.
+direct    odds from the first picture and the instruction, learned from the other sites' labels: a straight line on top of the policy's own average
+twin      the same line, which also gets the forecast. The forecast is the only difference
+ceiling   the same line, which gets the real later pictures. No forecast can do better than this, so it says how much there is to win
+Outcomes: "less than half done" as one judge scored it (decides), and success. On FrodoBots even the real later pictures hardly help to tell success."""
 import os, sys, json, itertools, warnings, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+from scipy.optimize import minimize
 from scipy.stats import t as student
 from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -40,6 +44,14 @@ def fit(X, Y, groups, seed, kind, ask, steps=1500):
     with torch.no_grad(): return [net(T(a)).numpy() for a in ask]
 
 
+LAM = (300, 1000, 3000, 10000)
+def lean(A, off, y, lam, B, offq):
+    """A straight line on top of given log-odds, with its weights pulled to zero. off, offq: log-odds of the policy's average for the training and asked attempts."""
+    sg = lambda e: 1 / (1 + np.exp(-e))
+    def f(w): e = A @ w[:-1] + w[-1] + off; return (np.logaddexp(0, e) - y * e).sum() + .5 * lam * (w[:-1] ** 2).sum(), np.r_[A.T @ (sg(e) - y) + lam * w[:-1], (sg(e) - y).sum()]
+    w = minimize(f, np.zeros(A.shape[1] + 1), jac=True, method="L-BFGS-B", options=dict(maxiter=200)).x; return B @ w[:-1] + w[-1] + offq
+
+
 def held_out(h, seed):
     """Everything that is learned with site h left out. Returns inputs, forecasts and the direct networks' log-odds for every attempt at h."""
     tr, te = np.flatnonzero(site != h), np.flatnonzero(site == h); te = te[np.argsort([I[i]["when"] + I[i]["session"] for i in te], kind="stable")]; ses = np.array([x["session"] for x in I])
@@ -49,20 +61,28 @@ def held_out(h, seed):
     g = np.random.default_rng(1000 + seed); other = np.array([g.choice(np.flatnonzero(ses[te] != s)) for s in ses[te]]); XW = XQ.copy(); XW[:, :PC] = XQ[other, :PC]                            # control: the first picture of another session at the same site
     a, aq, aw = fit(X, L - np.tile(X[:, :PC], 3), ses[tr], seed, "codes", (X, XQ, XW)); base = lambda x: np.tile(x[:, :PC], 3); A, AQ, AW = a + base(X), aq + base(XQ), aw + base(XW)
     d, = fit(X, FAIL[:, tr].T, ses[tr], seed, "odds", (XQ,)); e, = fit(np.concatenate([X, A], 1), FAIL[:, tr].T, ses[tr], seed, "odds", (np.concatenate([XQ, AQ], 1),)); missed = ((AQ - LQ) ** 2).mean() / ((base(XQ) - LQ) ** 2).mean()
-    rate = FAIL[:, tr].mean(1); p = pol(tr) > 0; byp = np.stack([(FAIL[u][tr] @ p + 20 * rate[u]) / (p.sum(0) + 20) for u in (0, 1)]); return dict(te=te, ses=ses[te], tr_ses=ses[tr], X=X, XQ=XQ, L=L, LQ=LQ, A=A, AQ=AQ, AW=AW, direct=d.T, twin=e.T, policy=logit(byp[:, (pol(te) > 0).argmax(1)]), rate=rate, missed=missed)
+    rate = FAIL[:, tr].mean(1); p = pol(tr) > 0; byp = np.stack([(FAIL[u][tr] @ p + 20 * rate[u]) / (p.sum(0) + 20) for u in (0, 1)]); which, whichq = (pol(tr) > 0).argmax(1), (pol(te) > 0).argmax(1); nw = PC + 32; sl = L.std(0) + 1e-6; line = {}
+    for u in (0, 1):
+        off, offq = logit(byp[u])[which], logit(byp[u])[whichq]
+        for lam in LAM:
+            for m, B, BQ in (("direct", X[:, :0], XQ[:, :0]), ("twin", A / sl, AQ / sl), ("twin_swapped", A / sl, AW / sl), ("ceiling", L / sl, LQ / sl)): line[m, u, lam] = lean(np.concatenate([X[:, :nw], B], 1).astype(float), off, FAIL[u][tr], lam, np.concatenate([XQ[:, :nw], BQ], 1).astype(float), offq)
+    return dict(line=line, te=te, ses=ses[te], tr_ses=ses[tr], X=X, XQ=XQ, L=L, LQ=LQ, A=A, AQ=AQ, AW=AW, direct_net=d.T, twin_net=e.T, policy=logit(byp[:, (pol(te) > 0).argmax(1)]), rate=rate, missed=missed)
 
 
-GRID = [(k, a, l) for k in (8, 24) for a in (.5, 1, 2) for l in (None, 1.5, 3)]; PL = [(0, 0), (.15, .3), (.3, .6), (.5, 1.), (1, 2)]; PULL = [(k,) for k in (5, 10, 20, 40, 80)]
-FEW, BIG = ("small", "ahead", "ahead_seen", "swapped"), ("policy", "direct", "twin"); RIVAL, WORLD = ("rate", "small", "self"), ("ahead", "ahead_seen")
+GRID = [(k, a, l) for k in (8, 24) for a in (.5, 1, 2) for l in (None, 1.5, 3)]; PL = [(0, 0), (.15, .3), (.3, .6), (.5, 1.), (1, 2)]; PULL = [(k,) for k in (5, 10, 20, 40, 80, 160, 320, 640, 1e6)]; LINE = [(l, *p) for l in LAM for p in PL]
+LINES, BIG = ("direct", "twin", "twin_swapped", "ceiling"), ("policy", "direct_net", "twin_net"); RIVAL, WORLD = ("rate", "small", "self"), ("ahead", "ahead_seen")
 def answers(H, seed, u, n, want):
     """Odds of failure for the scored attempts, for every asked setting of every method."""
-    s = H["ses"]; cut = n
-    while cut < len(s) and s[cut] in set(s[:cut]): cut += 1                                                                                                                    # whole sessions
-    loc, ask = np.arange(cut), np.arange(cut, len(s)); ask = ask[~np.isin(s[ask], s[loc])]; y = FAIL[u][H["te"]]; yl = y[loc][None]; base = H["rate"][u]; out = {}; low = lambda tr, k, *x: local.squash(tr, *x, k=k); one = lambda a: np.asarray(a, float)[None]
+    s = H["ses"]; g = np.random.default_rng(0); loc, used = [], []
+    for q in dict.fromkeys(s):                                                                                                                                                 # two attempts from each of the earliest sessions, so that 50 attempts mean at least 25 scenes at every site
+        if len(loc) >= n: break
+        loc += sorted(g.permutation(np.flatnonzero(s == q))[:2]); used.append(q)
+    loc, ask = np.array(loc), np.flatnonzero(~np.isin(s, used)); y = FAIL[u][H["te"]]; yl = y[loc][None]; base = H["rate"][u]; out = {}; low = lambda tr, k, *x: local.squash(tr, *x, k=k); one = lambda a: np.asarray(a, float)[None]
     for m, cs in want.items():
         for c in cs:
             if m == "rate": p = np.full(len(ask), (yl.sum() + c[0] * base) / (len(loc) + c[0]))
-            elif m in BIG: v = (H[m] if m == "policy" else H[m])[u]; p = local.platt(v[loc][None], yl, v[ask][None], *c)[0]
+            elif m in LINES: v = H["line"][m, u, c[0]]; p = local.platt(v[loc][None], yl, v[ask][None], *c[1:])[0]
+            elif m in BIG: v = H[m][u]; p = local.platt(v[loc][None], yl, v[ask][None], *c)[0]
             elif m == "self":                                                                                                                                                  # label the logs yourself: read endings with the local labels, label the other sites, train a network
                 k, a, l, pa, pb = c; q, w = low(H["L"], k, H["LQ"][loc], H["L"]); g = gpc(one(q), yl, one(w), base, a, l)[0]; v = fit(H["X"], g[:, None], H["tr_ses"], seed, "odds", (H["XQ"],), 800)[0][:, 0]; p = local.platt(v[loc][None], yl, v[ask][None], pa, pb)[0]
             else:
@@ -79,16 +99,16 @@ if __name__ == "__main__":
     if what == "practice":
         H = {k: held_out("frodobots", k) for k in SEEDS}; ch = {}; print("later frames missed, as a share of 'nothing changes': %.3f" % np.mean([H[k]["missed"] for k in SEEDS]))
         for u, n in itertools.product((0, 1), NS):
-            want = dict(rate=PULL, policy=PL, direct=PL, twin=PL, small=GRID, ahead=GRID, ahead_seen=GRID); sc, all_sc = {}, {}
+            want = dict(rate=PULL, policy=PL, direct=LINE, twin=LINE, ceiling=LINE, direct_net=PL, twin_net=PL, small=GRID, ahead=GRID, ahead_seen=GRID); sc, all_sc = {}, {}
             for k in SEEDS:
                 o, y = answers(H[k], k, u, n, want)
                 for c, p in o.items(): all_sc.setdefault(c, []).append(((p - y) ** 2).mean())
             for m in want: c = min((c for q, c in all_sc if q == m), key=lambda c: np.mean(all_sc[m, c])); ch[f"{u}|{m}|{n}"] = c; sc[m] = np.mean(all_sc[m, c])
-            lab = [(*ch[f"{u}|ahead_seen|{n}"], *p) for p in PL]; o = [answers(H[k], k, u, n, dict(self=lab)) for k in SEEDS]; b = {c: np.mean([((a["self", c] - y) ** 2).mean() for a, y in o]) for c in lab}; ch[f"{u}|self|{n}"] = min(b, key=b.get); sc["self"] = min(b.values()); ch[f"{u}|swapped|{n}"] = ch[f"{u}|ahead|{n}"]
-            ch[f"pick|{u}|world|{n}"], ch[f"pick|{u}|rival|{n}"] = min(WORLD, key=sc.get), min(RIVAL, key=sc.get); print(names[u], n, "local attempts,", len(y), "scored:", {m: round(float(sc[m]), 4) for m in (*want, "self")}, "| chosen:", ch[f"pick|{u}|world|{n}"], "against", ch[f"pick|{u}|rival|{n}"], flush=True)
+            lab = [(*ch[f"{u}|ahead_seen|{n}"], *p) for p in PL]; o = [answers(H[k], k, u, n, dict(self=lab)) for k in SEEDS]; b = {c: np.mean([((a["self", c] - y) ** 2).mean() for a, y in o]) for c in lab}; ch[f"{u}|self|{n}"] = min(b, key=b.get); sc["self"] = min(b.values()); ch[f"{u}|swapped|{n}"], ch[f"{u}|twin_swapped|{n}"] = ch[f"{u}|ahead|{n}"], ch[f"{u}|twin|{n}"]; ch[f"margin|{u}|{n}"] = round(max((sc["direct"] - sc["ceiling"]) / 4, 1e-4), 5)
+            ch[f"pick|{u}|world|{n}"], ch[f"pick|{u}|rival|{n}"] = min(WORLD, key=sc.get), min(RIVAL, key=sc.get); print(names[u], n, "local attempts,", len(y), "scored, least gain that counts", ch[f"margin|{u}|{n}"], ":", {m: round(float(sc[m]), 4) for m in (*want, "self")}, "| chosen:", ch[f"pick|{u}|world|{n}"], "against", ch[f"pick|{u}|rival|{n}"], flush=True)
         json.dump(ch, open(cf, "w"), indent=1); sys.exit()
-    from score import guard; guard(out); ch = json.load(open(cf)); M = ("rate", "small", "self", "ahead", "ahead_seen", "swapped", "policy", "direct", "twin"); B, P = {}, {}
-    for h in TEST + ["washington"]:
+    from score import guard; commit = guard(out, "Frozen 2b", ("choices_real.json",)); ch = json.load(open(cf)); M = ("rate", "small", "self", "ahead", "ahead_seen", "swapped", "policy", *LINES, "direct_net", "twin_net"); B, P = {}, {}
+    for h in TEST:
         for k in SEEDS:
             H = held_out(h, k)
             for u, n in itertools.product((0, 1), NS):
@@ -96,12 +116,13 @@ if __name__ == "__main__":
                 for (m, _), p in o.items(): B[f"{u}|{m}|{n}|{h}|{k}"] = float(((p - y) ** 2).mean()); P[f"{u}|{m}|{n}|{h}|{k}"] = [p.round(4).tolist(), y.astype(int).tolist()]
             print(h, k, "scored", len(y), "missed %.3f" % H["missed"], flush=True)
     def beats(a, b, u, n):
-        d = np.array([np.mean([B[f"{u}|{b}|{n}|{h}|{k}"] - B[f"{u}|{a}|{n}|{h}|{k}"] for k in SEEDS]) for h in TEST]); half = student.ppf(.975, len(d) - 1) * d.std(ddof=1) / len(d) ** .5; lo, hi, w = d.mean() - half, d.mean() + half, (.007, .015)[u]
-        return dict(question=names[u], n=n, a=a, b=b, gain=d.mean(), low=lo, high=hi, sites=dict(zip(TEST, d.tolist())), state="agrees" if lo > 0 else "disagrees" if hi < 0 or (lo > -w and hi < w) else "too weak to say")
+        d = np.array([np.mean([B[f"{u}|{b}|{n}|{h}|{k}"] - B[f"{u}|{a}|{n}|{h}|{k}"] for k in SEEDS]) for h in TEST]); half = student.ppf(.975, len(d) - 1) * d.std(ddof=1) / len(d) ** .5; lo, hi, w = d.mean() - half, d.mean() + half, ch[f"margin|{u}|{n}"]
+        return dict(question=names[u], n=n, a=a, b=b, gain=d.mean(), low=lo, high=hi, least=w, sites=dict(zip(TEST, d.tolist())), state="agrees" if lo > 0 and d.mean() >= w else "disagrees" if hi < 0 else "no useful gain" if hi < w else "too weak to say")
     def groups(m, u, n):
         """Honesty: five equal groups of scored attempts, sorted by stated odds."""
         r = []
         for k in SEEDS: p, y = (np.concatenate([P[f"{u}|{m}|{n}|{h}|{k}"][j] for h in TEST]) for j in (0, 1)); r.append([(float(p[i].mean()), float(y[i].mean())) for i in np.array_split(np.argsort(p, kind="stable"), 5)])
         return dict(question=names[u], m=m, n=n, starts=r, gap=float(np.mean([[abs(a - b) for a, b in x] for x in r])))
-    w = lambda g, u, n: ch[f"pick|{u}|{g}|{n}"]; res = dict(decides=beats(w("world", 0, 50), w("rival", 0, 50), 0, 50), forecast_twin=[beats("twin", "direct", u, n) for u in (0, 1) for n in NS], world=[beats(w("world", u, n), w("rival", u, n), u, n) for u in (0, 1) for n in NS], against_policy=[beats(w("world", u, n), "policy", u, n) for u in (0, 1) for n in NS], picture_matters=[beats("ahead", "swapped", u, n) for u in (0, 1) for n in NS], honesty=[groups(m, 1, 50) for m in (w("world", 1, 50), w("rival", 1, 50), "rate", "twin", "direct")], brier=B, odds=P)
+    w = lambda g, u, n: ch[f"pick|{u}|{g}|{n}"]; d, pa = beats("twin", "direct", 1, 50), beats("twin", "policy", 1, 50); d["note"] = "" if d["state"] != "agrees" or pa["low"] > 0 else "the forecast helps the network, but it was not shown to beat a table of policy averages"
+    res = dict(commit=commit, decides=d, decides_policy=pa, forecast_twin=[beats("twin", "direct", u, n) for u in (0, 1) for n in NS], ceiling=[beats("ceiling", "direct", u, n) for u in (0, 1) for n in NS], twin_picture=[beats("twin", "twin_swapped", u, n) for u in (0, 1) for n in NS], networks=[beats("twin_net", "direct_net", u, n) for u in (0, 1) for n in NS], world=[beats(w("world", u, n), w("rival", u, n), u, n) for u in (0, 1) for n in NS], against_policy=[beats(w("world", u, n), "policy", u, n) for u in (0, 1) for n in NS], picture_matters=[beats("ahead", "swapped", u, n) for u in (0, 1) for n in NS], honesty=[groups(m, 1, 50) for m in (w("world", 1, 50), w("rival", 1, 50), "rate", "twin", "direct", "policy")], brier=B, odds=P)
     json.dump(res, open(out, "w")); print(json.dumps({k: v for k, v in res.items() if k not in ("brier", "odds")}, indent=1))
