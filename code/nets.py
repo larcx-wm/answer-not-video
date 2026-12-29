@@ -4,6 +4,13 @@ Memory: a reader turns past attempts at a site into one short code c that the fo
 Direct rival: the same parts and sizes, but it forecasts the failure odds themselves."""
 import torch, torch.nn as nn, torch.nn.functional as F
 DZ, DC, DP = 64, 64, 8
+
+
+def half(x):
+    """Half precision while training (about twice as fast on this processor), the same for the world model and its rivals. Everything that is scored uses full precision."""
+    return torch.autocast("cpu", torch.bfloat16, enabled=x.device.type == "cpu" and (torch.is_grad_enabled() or torch.is_autocast_enabled("cpu")))
+
+
 def device():
     import os; return os.environ.get("DEV") or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
@@ -15,16 +22,21 @@ class Eye(nn.Module):
     def __init__(s, dz=DZ, ch=(32, 64, 96, 128)):
         super().__init__(); c = lambda a, b, k=3: nn.Sequential(nn.Conv2d(a, b, k, 2, k // 2), nn.GroupNorm(8, b), nn.SiLU(), nn.Conv2d(b, b, 3, 1, 1), nn.GroupNorm(8, b), nn.SiLU())
         s.f = nn.Sequential(nn.Conv2d(5, ch[0], 5, 2, 2), nn.GroupNorm(8, ch[0]), nn.SiLU(), nn.Conv2d(ch[0], ch[1], 3, 2, 1), nn.GroupNorm(8, ch[1]), nn.SiLU(), c(ch[1], ch[2]), c(ch[2], ch[3])); s.h = nn.Sequential(nn.Linear(ch[3] * 16, 512), nn.BatchNorm1d(512), nn.GELU(), nn.Linear(512, dz)); g = torch.linspace(-1, 1, 64); s.register_buffer("g", torch.stack(torch.meshgrid(g, g, indexing="ij"))[None])
-    def forward(s, u8): x = u8.permute(0, 3, 1, 2).float() / 127.5 - 1; return s.h(s.f(torch.cat([x, s.g.expand(len(x), -1, -1, -1)], 1)).flatten(1))
+    def forward(s, u8):
+        x = u8.permute(0, 3, 1, 2).float() / 127.5 - 1
+        with half(x): y = s.f(torch.cat([x, s.g.expand(len(x), -1, -1, -1)], 1))
+        with torch.autocast("cpu", enabled=False): return s.h(y.float().flatten(1))
 
 
 class Trunk(nn.Module):
     """Residual network whose layers are steered by the plan and the memory."""
     def __init__(s, di, do, dc=DC, h=320, L=3): super().__init__(); s.i = nn.Linear(di, h); s.c = nn.Sequential(nn.Linear(dc + DP + di, h), nn.GELU(), nn.Linear(h, h)); s.n = nn.ModuleList([nn.LayerNorm(h, elementwise_affine=False) for _ in range(L)]); s.m = nn.ModuleList([nn.Linear(h, 3 * h) for _ in range(L)]); s.f = nn.ModuleList([nn.Sequential(nn.Linear(h, 2 * h), nn.GELU(), nn.Linear(2 * h, h)) for _ in range(L)]); s.o = nn.Sequential(nn.LayerNorm(h), nn.Linear(h, do))
     def forward(s, z, p, c):
-        x = s.i(z); g = s.c(torch.cat([c, p, z], -1))
-        for n, m, f in zip(s.n, s.m, s.f): sh, sc, ga = m(g).chunk(3, -1); x = x + ga * f(n(x) * (1 + sc) + sh)
-        return s.o(x)
+        with half(z):
+            x = s.i(z); g = s.c(torch.cat([c, p, z], -1))
+            for n, m, f in zip(s.n, s.m, s.f): sh, sc, ga = m(g).chunk(3, -1); x = x + ga * f(n(x) * (1 + sc) + sh)
+            y = s.o(x)
+        return y.float()
 
 
 class Forecast(nn.Module):
@@ -41,17 +53,26 @@ class Reader(nn.Module):
     """Past attempts -> one site code. Six query slots look at the attempts (no attempt looks at another, so 250 attempts stay cheap)."""
     def __init__(s, di, dc=DC, d=192, L=3): super().__init__(); s.i = nn.Sequential(nn.Linear(di, 2 * d), nn.GELU(), nn.Linear(2 * d, d), nn.GELU(), nn.Linear(d, d)); s.q = nn.Parameter(.02 * torch.randn(1, 6, d)); s.e = nn.Parameter(.02 * torch.randn(1, 1, d)); s.b = nn.ModuleList([Block(d) for _ in range(L)]); s.o = nn.Sequential(nn.LayerNorm(6 * d), nn.Linear(6 * d, dc))
     def forward(s, t, keep):
+        with half(t): return s.go(t, keep)
+    def go(s, t, keep):
         B = len(t); x = torch.cat([s.e.expand(B, 1, -1), s.i(t)], 1); m = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=t.device), keep], 1); q = s.q.expand(B, -1, -1)
         for b in s.b: q = b(q, x, m)
-        return s.o(q.flatten(1))
+        return s.o(q.flatten(1)).float()
 
 
 class World(nn.Module):
     def __init__(s): super().__init__(); s.eye = Eye(); s.read = Reader(3 * DZ + DP); s.f = Forecast()
 class Direct(nn.Module):
-    """Same reader and trunk. Its past attempts also carry the label. Works on codes of the picture before (and after, for past attempts)."""
-    def __init__(s, dz=DZ, after=True): super().__init__(); s.after = after; s.read = Reader((3 if after else 1) * dz + DP + 1); s.f = Trunk(dz, 1)
-    def forward(s, z0, p, Z, P, Y, keep): t = torch.cat([Z.flatten(2) if s.after else Z[:, :, 0], P, Y[..., None] * 2 - 1], -1); c = s.read(t, keep); return s.f(z0, p, c[:, None].expand(-1, z0.shape[1], -1))[..., 0]
+    """Same reader and trunk. Its past attempts also carry the label. Works on codes of the picture before (and after, for past attempts).
+    more > 0: the asked grab also comes with that many extra numbers. That is how the world model's forecast is handed to an otherwise identical network."""
+    def __init__(s, dz=DZ, after=True, more=0, L=3): super().__init__(); s.after = after; s.read = Reader((3 if after else 1) * dz + DP + 1); s.f = Trunk(dz + more, 1, L=L)
+    def forward(s, z0, p, Z, P, Y, keep, more=None):
+        t = torch.cat([Z.flatten(2) if s.after else Z[:, :, 0], P, Y[..., None] * 2 - 1], -1); c = s.read(t, keep)
+        return s.f(z0 if more is None else torch.cat([z0, more], -1), p, c[:, None].expand(-1, z0.shape[1], -1))[..., 0]
+
+
+READERS = dict(ahead=2 * DZ + DP, all=3 * DZ + DP + DC)       # a reader sees the forecast and the plan; "all" also the picture before the grab and the site code
+def reader(d): return nn.Sequential(nn.Linear(d, 384), nn.GELU(), nn.Dropout(.1), nn.Linear(384, 384), nn.GELU(), nn.Dropout(.1), nn.Linear(384, 1))
 
 
 def sigreg(z, proj=256, knots=17, tmax=3.):

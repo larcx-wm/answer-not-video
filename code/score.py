@@ -1,73 +1,98 @@
-"""score.py practice            tries every setting on practice sites and writes choices.json
-score.py test                 uses those settings once on the sealed test sites and writes ../results/round1.json and round1_raw.npz
-Every method sees the same local attempts. Numbers are Brier scores against the true odds (lower is better), averaged per site."""
-import sys, os, json, time, itertools, numpy as np
+"""score.py practice     tries every setting on the practice sites, writes choices.json (settings, and one named winner per group) and a rehearsal file
+score.py test         uses those choices once on the sealed test sites and writes results/round1_raw.npz. Also physics and looks (round 2a).
+Refuses to open sealed sites unless the plan is frozen, everything is committed and no result exists yet. marks.py works out the pass marks.
+
+Score: the Brier score a method would get on average over fresh tries of the same grab, (p - m)^2 + m (1 - m), where p is the stated odds and m the share of 40
+redraws that failed. The noise in m cancels exactly in this formula. Lower is better.
+Question A: does the grab fail? Question B: dropped, or tilted more than 20 degrees? B is labelled only at the local site, never at the other sites."""
+import os, sys, json, time, subprocess, numpy as np
 from concurrent.futures import ProcessPoolExecutor
-from local import *
-RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")); HERE = os.path.dirname(os.path.abspath(__file__)); NS = [(50, 0), (50, 1), (50, 2), (100, 0), (100, 1), (100, 2), (250, 0)]; SEEDS = [int(x) for x in os.environ.get("SEEDS", "0,1,2").split(",")]; S = int(os.environ.get("SITES", 320)); DZ = 64
-from look import pick
+from local import gpc, platt, rate, plan_np, squash
+from look import NS, NA, pick
+RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")); HERE = os.path.dirname(os.path.abspath(__file__)); SEEDS = [int(x) for x in os.environ.get("SEEDS", "0,1,2").split(",")]; DZ = 64
 sg = lambda x: 1 / (1 + np.exp(-np.clip(x, -30, 30)))
+def brier(p, o): return ((p - o) ** 2 + o * (1 - o)).mean(1)
+
+GRID = [(amp, ls) for amp in (.5, 1, 2, 4) for ls in (None, .7, 1.5, 3)]; KS = (6, 12, 24, 48); PLATT = [(0, 0), (.15, .3), (.3, .6), (.5, 1.), (1, 2)]; PULL = (0, 2, 5, 10, 20, 40, 1e6)
+FEW = dict(hand=[None], dino_crop=KS, dino_full=KS, now=KS, ahead=KS, ahead_end=KS, ahead_plan=KS, ahead_seen=KS, ahead_seen_end=KS, ahead_nomem=KS)       # small classifiers on local labels
+BIG = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "direct_hand", "direct_wmf", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem", "auto", "auto_mem", "trees", "trees_aim"]   # networks and trees, corrected with two numbers
+READY = ["site", "site_aim", "site_dials", "site_z"]                                                                                                    # already use the local labels themselves
+ONE = ("hand", "dino_crop", "dino_full", "trees", "trees_aim", "site", "site_aim", "site_dials", "rate")                                                  # do not depend on a world model
+WORLD = ["ahead", "ahead_end", "ahead_plan", "ahead_seen", "ahead_seen_end"]; SMALL = ["rate", "now", "dino_full", "dino_crop"]; SELF = ["auto", "auto_mem"]; DIRECT = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "site_z"]
+GROUPS = dict(A=dict(world=WORLD, small=SMALL, rival=SMALL + SELF, direct=DIRECT, reader=["direct_wmf", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem"], engineer=["direct_hand", "trees", "trees_aim", "site", "site_aim", "site_dials"]),
+              B=dict(world=WORLD, small=SMALL, rival=SMALL + SELF + [m for m in DIRECT if m != "site_z"], self=SELF, direct=[m for m in DIRECT if m != "site_z"]))
+methods = lambda u: [m for m in [*FEW, *BIG, *READY] if u == "A" or m in [*WORLD, *SMALL, "hand", "ahead_nomem", *SELF, *DIRECT, "direct_wmf"] and m != "site_z"]
 
 
-def plan_np(p): return np.stack([p[..., 0] * 20, p[..., 1] * 20, np.sin(2 * p[..., 2]), np.cos(2 * p[..., 2]), p[..., 3] * 25, np.log(p[..., 4]) - .9, p[..., 5] * 3 - 3.3, p[..., 4] / 2.5 - 1.2], -1)
-def brier(p, o): return ((p - o) ** 2 + o * (1 - o)).mean(1)                              # expected Brier score of a fresh try, from the measured odds of 40 redraws
-def squash(tr, *xs, k=None):
-    """Same scaling for every input: centre and scale with the other sites' recordings (no labels), then keep the k strongest directions."""
-    m, s = tr.mean(0), tr.std(0) + 1e-6; T = (tr - m) / s
-    if k and k < T.shape[1]: V = np.linalg.eigh(T.T @ T)[1][:, ::-1][:, :k]; sd = (T @ V).std(0) + 1e-6; return [(((x - m) / s) @ V) / sd for x in xs]
-    return [(x - m) / s for x in xs]
+def outcomes(D): return dict(A=D["fail"].astype(float), B=(D["fail"] | (D["tilt"] > 20)).astype(float))
+def inputs(q, seed, m, n, r, k, D):
+    """What a small classifier sees: (local attempts, scored grabs), scaled with the other sites' recordings."""
+    S = len(D["plan"]); j = pick(S, n, r); i = np.arange(S)[:, None]; TR = np.load(f"{RUN}/train.npz"); P, TP = plan_np(D["plan"]), plan_np(TR["plan"]).reshape(-1, 8); sub = np.random.default_rng(0).permutation(len(TP))[:8000]; pa, pb = squash(TP, P[i, j], P[:, NA:]); plus = lambda a, b: (np.concatenate([a, pa], -1), np.concatenate([b, pb], -1))
+    if m == "hand": return squash(TR["hand"].reshape(-1, 21)[sub].astype(float), D["hand"][i, j].astype(float), D["hand"][:, NA:].astype(float))
+    if m.startswith("dino"): z = np.load(f"{RUN}/{m}_{q}.npy").astype(float); return plus(*squash(np.load(f"{RUN}/{m}_train.npy").astype(float), z[i, j], z[:, NA:], k=k))
+    z = np.load(f"{RUN}/z_{q}_s{seed}.npy", mmap_mode="r"); zt = np.load(f"{RUN}/z_train_s{seed}.npy", mmap_mode="r").reshape(-1, 3, DZ)[np.sort(sub)].astype(float)
+    if m == "now": z = np.array(z[:, :, 0], float); return plus(*squash(zt[:, 0], z[i, j], z[:, NA:], k=k))
+    L = np.load(f"{RUN}/look_{q}_s{seed}.npz"); after = zt[:, 1:].reshape(-1, 2 * DZ)
+    if m == "ahead_nomem": a = L["ahead|0"].astype(float); return squash(after, a[i, j], a[:, NA:], k=k)
+    l, u = L[f"ahead|{n}|{r}|l"].astype(float), L[f"ahead|{n}|{r}|q"].astype(float); seen = np.array(z[:, :NA, 1:], float).reshape(S, NA, 2 * DZ)[i, j]             # seen: the real later pictures of the local attempts
+    if m == "ahead": return squash(after, l, u, k=k)
+    if m == "ahead_end": return squash(after[:, DZ:], l[..., DZ:], u[..., DZ:], k=k)
+    if m == "ahead_plan": return plus(*squash(after, l, u, k=k))
+    if m == "ahead_seen": return squash(after, seen, u, k=k)                                                                                                    # learn what failing looks like from the real later pictures, then read the forecast
+    if m == "ahead_seen_end": return squash(after[:, DZ:], seen[..., DZ:], u[..., DZ:], k=k)
+    raise KeyError(m)
 
 
-GRID = [(amp, ls) for amp in (.5, 1, 2, 4) for ls in (None, .7, 1.5, 3)]; PL = [(0, 0), (.15, .3), (.3, .6), (.5, 1.), (1, 2)]; KS = (6, 12, 24, 48)
-def load(q):
-    D = np.load(f"{RUN}/{q}.npz"); T = np.load(f"{RUN}/train.npz"); return D, T, float(T["fail"].mean())
-def few(q, seed, inp, n, r, k):
-    """Inputs for the learners that see only local labels."""
-    D, T, _ = load(q); j = pick(len(D["plan"]), n, r); i = np.arange(len(j))[:, None]; P = plan_np(D["plan"]); TP = plan_np(T["plan"]).reshape(-1, 8); sub = np.random.default_rng(0).permutation(len(TP))[:8000]; tag = f"s{seed}_{S}"
-    if inp == "hand": loc, qry, tr = D["hand"][i, j], D["hand"][:, 250:], T["hand"].reshape(-1, 21)[sub]; a, b = squash(tr, loc, qry); return a, b
-    if inp in ("dino_crop", "dino_full"): z = np.load(f"{RUN}/{inp}_{q}.npy"); tr = np.load(f"{RUN}/{inp}_train.npy"); a, b = squash(tr, z[i, j], z[:, 250:], k=k); pa, pb = squash(TP, P[i, j], P[:, 250:]); return np.concatenate([a, pa], -1), np.concatenate([b, pb], -1)
-    if inp == "now": z = np.load(f"{RUN}/z_{q}_{tag}.npy")[:, :, 0]; tr = np.load(f"{RUN}/z_train_{tag}.npy", mmap_mode="r")[:, :, 0].reshape(-1, DZ)[sub]; a, b = squash(tr, z[i, j], z[:, 250:], k=k); pa, pb = squash(TP, P[i, j], P[:, 250:]); return np.concatenate([a, pa], -1), np.concatenate([b, pb], -1)
-    L = np.load(f"{RUN}/look_{q}_{tag}.npz"); l, u = L[f"ahead|{n}|{r}|l"].astype(float), L[f"ahead|{n}|{r}|q"].astype(float); zt = np.load(f"{RUN}/z_train_{tag}.npy", mmap_mode="r").reshape(-1, 3, DZ)[sub].astype(float); tr = np.concatenate([zt[:, 1], zt[:, 2]], 1)
-    if inp == "ahead": return squash(tr, l, u, k=k)
-    if inp == "ahead_end": return squash(tr[:, DZ:], l[..., DZ:], u[..., DZ:], k=k)
-    if inp == "ahead_plan": a, b = squash(tr, l, u, k=k); pa, pb = squash(TP, P[i, j], P[:, 250:]); return np.concatenate([a, pa], -1), np.concatenate([b, pb], -1)
-    if inp == "ahead_seen": z = np.load(f"{RUN}/z_{q}_{tag}.npy"); return squash(tr, np.concatenate([z[i, j, 1], z[i, j, 2]], -1), u, k=k)     # learn what failing LOOKS like from the real after-pictures, then apply it to the forecast
-    if inp == "ahead_seen_end": z = np.load(f"{RUN}/z_{q}_{tag}.npy"); return squash(tr[:, DZ:], z[i, j, 2], u[..., DZ:], k=k)
+def logits(q, seed, m, n, r, D, u):
+    """Stated log-odds before the two-number correction: (local attempts, scored grabs)."""
+    j = pick(len(D["plan"]), n, r); i = np.arange(len(j))[:, None]
+    if m.startswith("trees"): E = np.load(f"{RUN}/engineer_{q}.npz"); return E[f"{m}|{n}|{r}|l"], E[f"{m}|{n}|{r}|q"]
+    if m.startswith("auto"): A = np.load(f"{RUN}/auto_{q}_s{seed}.npz"); m += "B" * (u == "B"); return A[f"{m}|{n}|{r}|l"], A[f"{m}|{n}|{r}|q"]
+    L = np.load(f"{RUN}/look_{q}_s{seed}.npz")
+    if m == "pixels": return L["pixels"][i, j], L["pixels"][:, NA:]
+    if m.endswith("_nomem"): a = L[m[:-6] + "|0"]; return a[i, j], a[:, NA:]
+    return L[f"{m}|{n}|{r}|l"], L[f"{m}|{n}|{r}|q"]
 
 
-def job_few(a):
-    import torch; torch.set_num_threads(1); q, seed, inp, n, r, cfgs = a; D, T, base = load(q); y = D["fail"][np.arange(len(D["fail"]))[:, None], pick(len(D["fail"]), n, r)].astype(float); out = {}
-    for k in sorted({c[0] for c in cfgs}, key=str):
-        X, Xq = few(q, seed, inp, n, r, k)
-        for c in cfgs:
-            if c[0] == k: out[c] = gpc(X, y, Xq, base, c[1], c[2])
-    return (seed, inp, n, r), out
-def job_big(a):
-    q, seed, name, n, r, cfgs = a; D, T, base = load(q); L = np.load(f"{RUN}/look_{q}_s{seed}_{S}.npz"); j = pick(len(D["plan"]), n, r); i = np.arange(len(j))[:, None]; y = D["fail"][i, j].astype(float)
-    if name == "pixels": l, u = L["pixels"][i, j], L["pixels"][:, 250:]
-    elif name.endswith("_nomem"): l, u = L[name[:-6] + "|0"][i, j], L[name[:-6] + "|0"][:, 250:]
-    else: l, u = L[f"{name}|{n}|{r}|l"], L[f"{name}|{n}|{r}|q"]
-    return (seed, name, n, r), {c: platt(l.astype(float), y, u.astype(float), *c) for c in cfgs}
+def job(a):
+    """Every asked setting of one method on one pick of local attempts. Returns the odds for the scored grabs."""
+    import torch; torch.set_num_threads(1); q, u, seed, m, n, r, cfgs = a; D = np.load(f"{RUN}/{q}.npz"); base = float(np.load(f"{RUN}/train.npz")["fail"].mean()); j = pick(len(D["plan"]), n, r); y = outcomes(D)[u][np.arange(len(j))[:, None], j]; NQ = D["plan"].shape[1] - NA; out = {}
+    if m == "rate": out = {c: rate(y, NQ, base, c[0]) for c in cfgs}
+    elif m in READY: E = np.load(f"{RUN}/engineer_{q}.npz"); out = {c: sg(E[f"{m}{f'_s{seed}' if m == 'site_z' else ''}|{n}|{r}|q"].astype(float)) for c in cfgs}
+    elif m in BIG: l, x = logits(q, seed, m, n, r, D, u); out = {c: platt(l.astype(float), y, x.astype(float), *c) for c in cfgs}
+    else:
+        for k in sorted({c[0] for c in cfgs}, key=str): X, XQ = inputs(q, seed, m, n, r, k, D); out |= {c: gpc(X, y, XQ, base, c[1], c[2]) for c in cfgs if c[0] == k}
+    return (u, m, n, r, seed), {c: v.astype(np.float32) for c, v in out.items()}
 
 
-FEW = dict(hand=[None], dino_crop=KS, dino_full=KS, now=KS, ahead=KS, ahead_end=KS, ahead_plan=KS, ahead_seen=KS, ahead_seen_end=KS); BIG = ["pixels", "direct_own", "direct_wm", "direct_hand", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem"]; ONE = ("hand", "dino_crop", "dino_full")      # ONE: does not depend on a world model
+def settings(m): return [(k, a, l) for k in FEW[m] for a, l in GRID] if m in FEW else PLATT if m in BIG else [(p,) for p in PULL] if m == "rate" else [()]
+def guard(out):
+    git = lambda *a: subprocess.run(["git", "-C", HERE, *a], capture_output=True, text=True).stdout.strip(); plan = open(f"{HERE}/../PLAN.md").read()
+    if os.path.exists(out): sys.exit(f"{out} exists: these sites were already opened")
+    if not any(l.startswith("Frozen: 20") for l in plan.splitlines()): sys.exit("the plan is not frozen")
+    if git("status", "--porcelain", "--", ".", "../PLAN.md"): sys.exit("code, choices or plan are not committed")
+
+
 if __name__ == "__main__":
-    q = sys.argv[1]; t0 = time.time(); truth = np.load(f"{RUN}/{q}_truth.npz"); o = truth["odds"][..., 0].astype(float); D, T, base = load(q); cf = f"{HERE}/choices.json"; few_in = [x for x in FEW if not x.startswith("dino") or os.path.exists(f"{RUN}/{x}_{q}.npy")]; ch = json.load(open(cf)) if q == "test" else {}
-    jobs = [(job_few, (q, s, inp, n, r, [tuple(ch[f"{inp}|{n}"])] if ch else [(k, a, l) for k in FEW[inp] for a, l in GRID])) for inp in few_in for n, r in NS for s in (SEEDS if inp not in ONE else SEEDS[:1])] + [(job_big, (q, s, b, n, r, [tuple(ch[f"{b}|{n}"])] if ch else PL)) for b in BIG for n, r in NS for s in SEEDS]; R = {}
+    q = sys.argv[1]; t0 = time.time(); cf = f"{HERE}/choices.json"; out = f"{RUN}/practice_raw.npz" if q == "practice" else f"{HERE}/../results/{dict(test='round1', physics='round2a_physics', looks='round2a_looks')[q]}_raw.npz"
+    if q != "practice" and "REHEARSE" not in os.environ: guard(out)
+    ch = {} if q == "practice" else json.load(open(cf)); truth = np.load(f"{RUN}/{q}_truth.npz"); odds = dict(A=truth["odds"][..., 0].astype(float), B=truth["odds"][..., 1].astype(float)); every = {u: methods(u) + ["rate"] for u in "AB"}
+    jobs = [(q, u, s, m, n, r, [tuple(ch[f"{u}|{m}|{n}"])] if ch else settings(m)) for u in "AB" for m in every[u] for n, r in NS for s in (SEEDS[:1] if m in ONE else SEEDS)]; jobs.sort(key=lambda j: -j[4]); R = {}
     with ProcessPoolExecutor(int(os.environ.get("JOBS", os.cpu_count() or 4))) as ex:
-        for f in [ex.submit(f, a) for f, a in jobs]: k, v = f.result(); R[k] = v
-    print(f"{time.time()-t0:.0f}s fitted")
+        for k, v in ex.map(job, jobs): R[k] = v
+    print(f"{time.time() - t0:.0f}s, {len(jobs)} fits done")
     if not ch:
-        for m in few_in + BIG:
-            for n in (50, 100, 250):
-                ks = [k for k in R if k[1] == m and k[2] == n]; sc = {c: np.mean([brier(R[k][c], o).mean() for k in ks]) for c in R[ks[0]]}; best = min(sc, key=sc.get); ch[f"{m}|{n}"] = best; print(f"{m:15s} {n:4d} {sc[best]:.4f} {best}")
-        for n in (50, 100, 250):
-            sc = {k: np.mean([brier(rate(D["fail"][np.arange(len(o))[:, None], pick(len(o), a, r)], o.shape[1], base, k), o).mean() for a, r in NS if a == n]) for k in (0, 2, 5, 10, 20, 40, 1e6)}; best = min(sc, key=sc.get); ch[f"rate|{n}"] = best; print("site average", n, round(sc[best], 4), best)
-        print("floor (true odds known) %.4f   always the other sites' average %.4f" % ((o * (1 - o)).mean() * 40 / 39, brier(np.full(o.shape, base), o).mean())); json.dump(ch, open(cf, "w"), indent=1)
-    if q == "test":
-        out = {f"{m}|{n}|{r}|s{s}": list(v.values())[0].astype(np.float32) for (s, m, n, r), v in R.items()}
-        for n, r in NS: out[f"rate|{n}|{r}|s0"] = rate(D["fail"][np.arange(len(o))[:, None], pick(len(o), n, r)], o.shape[1], base, ch[f"rate|{n}"]).astype(np.float32)
-        for s in SEEDS:
-            L = np.load(f"{RUN}/look_{q}_s{s}_{S}.npz")
-            for n, r in NS: out[f"wrong|{n}|{r}|s{s}"] = sg(L[f"wrong|{n}|{r}|q"]).astype(np.float32)
-        os.makedirs(f"{HERE}/../results", exist_ok=True); np.savez_compressed(f"{HERE}/../results/round1_raw.npz", odds=o.astype(np.float32), fail=truth["fail"], base=base, **out); print("saved", len(out))
+        for u in "AB":
+            sb = {}; print(f"\nquestion {u}: practice sites, Brier (floor with the true odds known {(odds[u] * (1 - odds[u])).mean() * 40 / 39:.4f})")
+            for m in every[u]:
+                for n in (50, 100, 250): ks = [k for k in R if k[:3] == (u, m, n)]; sc = {c: np.mean([brier(R[k][c], odds[u]).mean() for k in ks]) for c in R[ks[0]]}; best = min(sc, key=sc.get); ch[f"{u}|{m}|{n}"] = best; sb[m, n] = sc[best]
+                print(f"  {m:18s}", "  ".join(f"{sb[m, n]:.4f} {str(ch[f'{u}|{m}|{n}']):18s}" for n in (50, 100, 250)))
+            for g, ms in GROUPS[u].items():
+                for n in (50, 100, 250): ch[f"pick|{u}|{g}|{n}"] = min(ms, key=lambda m: sb[m, n])
+                print(f"  chosen for {g}: ", [ch[f"pick|{u}|{g}|{n}"] for n in (50, 100, 250)])
+        json.dump(ch, open(cf, "w"), indent=1)
+    raw = {f"{u}|{m}|{n}|{r}|s{s}": v[tuple(ch[f"{u}|{m}|{n}"])].astype(np.float16) for (u, m, n, r, s), v in R.items()}
+    for s in SEEDS:
+        L = np.load(f"{RUN}/look_{q}_s{s}.npz")
+        for n, r in NS: raw[f"A|wrong|{n}|{r}|s{s}"] = sg(L[f"wrong|{n}|{r}|q"]).astype(np.float16); raw[f"A|headraw|{n}|{r}|s{s}"] = sg(L[f"head_ahead|{n}|{r}|q"]).astype(np.float16)      # another site's memory against its own, both uncorrected
+    os.makedirs(os.path.dirname(out), exist_ok=True); np.savez_compressed(out, A=odds["A"].astype(np.float32), B=odds["B"].astype(np.float32), fail=truth["fail"], tilt=truth["tilt"].astype(np.float32), **raw); print("saved", out, len(raw))

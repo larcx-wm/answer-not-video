@@ -4,6 +4,33 @@ From the sweep on 28 December 2026. AI agents did the searching and judging, and
 
 **Verdict:** Research question, not a business, 2 out of 5. How sure: medium.
 
+## Searched again on 29 December 2026
+
+About 65 more searches by an AI agent. **Still "nearly".** Nobody was found who checks whether a stated 35% really fails 35% of the time at sites the model never saw, against ordinary methods with the same local attempts. But each part now exists somewhere, so don't claim "first to predict a failed grab with a JEPA" or "first to adapt to a site".
+
+How each source was seen: **read** = the text on Hugging Face, where tables often lost their numbers. **Abstract** = only that. **Search** = only a search tool's summary, so check it before quoting. arXiv itself could not be opened.
+
+**Closest new ones**
+
+- [DebrisBench](https://arxiv.org/abs/2612.16100), December 2026 (code page and search). An ordinary rival, not a world model. A small network trained on about 868,000 simulated grabs predicts success, and the robot works out its own pad friction and calibration error from its own grabs with Bayes' rule. Accepted grabs that worked rose from 65% to 92% with everything changed at once. No check of the odds' honesty was found. The Bayes-rule networks in the plan are this kind of method.
+- [Calibrating World Action Models](https://arxiv.org/abs/2611.30188), November 2026 (search). An add-on reads a frozen world-action model and gives a success probability during a task. Low confidence calls a stronger system. No new-site test was seen.
+- [MAIA](https://arxiv.org/abs/2610.21686), October 2026 (read). A world model of contact on a real robot, with a small reader for the chance of trouble. Real success rose from 52.6% to 61.5%. On new tasks 25 local recordings did most of the work. Tuning the forecast itself beat tuning only the reader, which our frozen world model can't do.
+- [ContextWorld](https://arxiv.org/abs/2612.01530), December 2026 (read). Hidden-code world models often ignore their own past experience, mostly on friction. So the test has to show that the site memory is really used.
+- [Collective-State JEPA](https://arxiv.org/abs/2607.28443), July 2026 (read). Simulated robot swarms. A JEPA with a reader trained on 6 to 24 labelled episodes beat a matched model that rebuilds the raw future. Better forecasts did not give better plans.
+
+**Correction.** The entry on ContactGuard below says about 50 tests per task. The paper also has larger recorded sets (101 to 144 grabs). There the forecast beat the same reader on the current picture for all four tasks. Small neural networks on picture plus plan were tried too and scored lower. Its reader is trained with failures and successes weighted equally, so its raw odds probably aren't honest.
+
+**Ordinary methods and older work that were missing**
+
+- [Grasp Neural Processes](https://ieeexplore.ieee.org/document/10610789/), ICRA 2024 (search). Learns an object's hidden properties from a few grabs. Our direct network with a memory is the same kind of method.
+- [CaliBench](https://arxiv.org/abs/2608.16829), August 2026 (abstract). Scores video models against chance events with known odds.
+- [Streaming Failure Forecasting](https://arxiv.org/abs/2611.11688), November 2026 (search). A failure alarm that keeps learning after it is installed.
+- [ActiveGrasp](https://openaccess.thecvf.com/content/CVPR2026/papers/Lei_ActiveGrasp_Information-Guided_Active_Grasping_with_Calibrated_Energy-based_Model_CVPR_2026_paper.pdf), CVPR 2026 (search). A grasp model whose honesty is measured directly.
+- [Pose accuracy is not grasp reliability](https://arxiv.org/abs/2609.13235), September 2026 (search). Averages simulated success over likely errors, and says it doesn't test honesty.
+- [RoboJev](https://arxiv.org/abs/2610.33718), October 2026 (abstract and search). Judges success afterwards. Its honesty error grew from 0.032 on its own robot type to 0.148 on others.
+- [Knowing When to Yield](https://arxiv.org/abs/2612.02664), December 2026 (abstract). The length of an attempt alone predicted failure almost perfectly, which is why round 2 bans it.
+- [Do World Models Make Better Robots?](https://arxiv.org/abs/2609.29669), August 2026 (abstract). Only 11 of 160 benchmarks compare world models with direct policies.
+
 ## The version worth testing
 For a robot arm at a new site with only about 50 to 250 labelled attempts, predict from the current camera view and the planned move the chance that this pick or placement will fail, and use that number to decide whether to call a remote human helper. The open question is whether a world model that predicts hidden features, with no video, gives more honest probabilities there than a small classifier trained on the same few attempts.
 

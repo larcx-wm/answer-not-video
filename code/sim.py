@@ -11,13 +11,14 @@ KINDS = ["box", "can", "roll", "egg", "tee"]
 DT, T_DOWN, T_CLOSE, T_LIFT, T_SWING, T_HOLD = .0025, .16, .22, .30, .34, .10
 
 
-def new_site(r, wide=1.0):
-    """wide > 1 stretches every range: sites unlike the ones seen in training."""
-    u = lambda lo, hi: (lo + hi) / 2 + wide * r.uniform(-.5, .5) * (hi - lo)
-    return dict(mu=float(np.exp(u(np.log(.28), np.log(.85)))), dens=float(np.exp(u(np.log(250), np.log(1100)))), grip=float(np.exp(u(np.log(.7), np.log(1.4)))),
-                bias=np.array([u(-.008, .008), u(-.008, .008), u(-.12, .12)]), shake=float(np.exp(u(np.log(.0015), np.log(.006)))),
-                cam=np.array([u(-.03, .03), u(-.03, .03), u(-.03, .03), u(-.05, .05), u(-.05, .05), u(-.05, .05)]), light=u(.45, .95), table=np.clip(np.array([u(.15, .8) for _ in range(3)]), 0, 1),
-                mix=r.dirichlet(np.full(5, 1.2)))
+PHYSICS, LOOKS = ("mu", "dens", "grip", "bias", "shake"), ("cam", "light", "table")
+def new_site(r, out=()):
+    """out names the settings that must lie outside the range seen in training, by up to half that range on either side."""
+    def u(lo, hi, far=False): return (lo + hi) / 2 + (hi - lo) * (r.uniform(.5, 1) * r.choice([-1, 1]) if far else r.uniform(-.5, .5))
+    f = {k: k in out for k in PHYSICS + LOOKS}
+    return dict(mu=float(np.exp(u(np.log(.28), np.log(.85), f["mu"]))), dens=float(np.exp(u(np.log(250), np.log(1100), f["dens"]))), grip=float(np.exp(u(np.log(.7), np.log(1.4), f["grip"]))),
+                bias=np.array([u(-.008, .008, f["bias"]), u(-.008, .008, f["bias"]), u(-.12, .12, f["bias"])]), shake=float(np.exp(u(np.log(.0015), np.log(.006), f["shake"]))),
+                cam=np.array([u(-h, h, f["cam"]) for h in (.03, .03, .03, .05, .05, .05)]), light=u(.45, .95, f["light"]), table=np.clip(np.array([u(.15, .8, f["table"]) for _ in range(3)]), 0, 1), mix=r.dirichlet(np.full(5, 1.2)))
 
 
 def new_scene(r, site):

@@ -1,6 +1,6 @@
 # Honest odds before a robot moves
 
-**Draft of 28 December 2026. Not frozen yet, and no test result has been looked at.** Before freezing: a separate agent looks for loopholes, they get fixed, then a line starting with "Frozen", a colon and the time goes here.
+**Draft of 29 December 2026, after a loophole check. Not frozen yet, and no test result has been looked at.** For round 2 on real robots, see the note at the end: some labels were read to plan it.
 
 ## The question
 
@@ -8,11 +8,13 @@ A robot arm is about to grab something at a site it has never worked in. Can a w
 
 **Example.** The tool says "35% chance this fails", so the robot calls a person. The promise to prove: of all the grabs it calls 35%, about 35% really fail.
 
+In round 1 a new site is a fresh draw from the **same ranges** as the training sites. That is the easy case. Round 2 goes outside those ranges.
+
 ## Round 1: a simulated grab, where the true odds are known
 
 **Why simulation first.** On a real robot each grab happens once, so nobody knows its true odds. In a simulator the same grab can be repeated 40 times with everything hidden drawn again. That gives the true odds to compare with.
 
-**The world** (`code/sim.py`, MuJoCo). Two fingers close on one of five kinds of object, lift it, swing it sideways and hold it. Every *site* has its own pad friction, object weights, grip strength, calibration error, shakiness, camera position, light, table colour and mix of objects. Before the grab a method sees one 64 x 64 picture and the plan (where, which turn, how deep, how much force, how fast). Weight, slipperiness and the arm's small errors stay hidden.
+**The world** (`code/sim.py`, MuJoCo). Two fingers close on one of five kinds of object, lift it, swing it sideways and hold it. Every *site* has its own pad friction, object weights, grip strength, calibration error, shakiness, camera position, light, table colour and mix of objects. Before the grab a method sees one 64 x 64 picture and the plan (where, which turn, how deep, how much force, how fast). Weight, slipperiness and the arm's small errors stay hidden. Of everything that decides a grab, about 44% is luck, 19% is the site and 38% is the object and the plan.
 
 **The recordings** (`code/gen.py`).
 
@@ -20,58 +22,91 @@ A robot arm is about to grab something at a site it has never worked in. Can a w
 |---|---|---|---|
 | Other sites, for training | 320 | 240 | |
 | Practice sites, for all choices | 40 | 250 | 60 |
-| Test sites, opened once | 80 | 250 | 100 |
+| Test sites, made after freezing and opened once | 80 | 250 | 100 |
 
-Every attempt has a picture before, after closing and at the end, and whether it failed. The outcomes, true odds and later pictures of scored grabs are in a separate truth file. Only `score.py` opens it.
+Every attempt has a picture before, after closing and at the end, and whether it failed. The outcomes and true odds of scored grabs are in a separate truth file that only `score.py` opens, and their later pictures are blanked out.
 
 **The world model** (`code/nets.py`, `code/train.py`): a small JEPA. It turns pictures into hidden codes and forecasts the codes after closing and at the end from the code before, the plan and a memory of past attempts at the site. It is trained on the other sites without any labels. 3 models with different random starts.
 
 ### What gets compared, each with the same 50, 100 or 250 local attempts
 
-*Only local labels* (the draft idea):
+*Labels only from the local site* (the draft idea):
+
 1. **Doing nothing:** the site's own failure rate, pulled towards the other sites' rate.
-2. **Simplest fix:** a small Bayesian classifier on frozen features of the picture plus the plan. The features are the world model's own code of the picture before the grab, DINOv2 on the whole picture, or DINOv2 on a close-up turned to the planned grab. The best on practice sites counts.
-3. **Engineer with a tape measure:** the same classifier on 21 exact measurements (how far off centre, how wide where the fingers close, and so on). Generous, because a real engineer has to estimate them.
-4. **World model:** the same classifier on the forecast codes, or a reader that learns what failure looks like in the after-pictures and is applied to the forecast.
+2. **Simplest fix:** a small Bayesian classifier on the picture before the grab plus the plan. The picture is described by the world model's own code, by DINOv2 on the whole picture, or by DINOv2 on a close-up turned to the planned grab.
+3. **Label the logs yourself** (`code/auto.py`): learn from the local attempts what a failed ending looks like, let that label all 76,800 recordings from the other sites, and train an ordinary network on them. It uses the same recordings as the world model, but no forecast. One version also gets the world model's site memory, so the forecast is the only thing it lacks.
+4. **Engineer with a tape measure:** the small classifier on 21 exact measurements (how far off centre, how wide where the fingers close, and so on). Generous, because a real engineer has to estimate them.
+5. **World model:** the small classifier on the forecast codes, or a reader that learns what failure looks like in the real later pictures and is applied to the forecast.
 
 *Labels from the other sites too* (what a company with logs would do):
 
-5. **Direct network:** the same parts and size as the world model, but trained to say the failure odds. It has its own eye or uses the world model's eye, with and without memory of local attempts.
-6. **World model with a reader** trained on the other sites' labels. The world model stays fixed.
-7. **Direct network on the exact measurements.** The best a good engineer could do here.
+6. **Direct network:** the same steps and data as the world model, but trained to say the failure odds. It has its own eye, the world model's eye or both, with and without a memory of labelled local attempts. Also a network with a hidden code per site that is worked out from the local labels with Bayes' rule.
+7. **Direct network + forecast:** exactly the direct network on the world model's eye, plus the forecast of the asked grab. The forecast is the only difference.
+8. **Engineer with the logs** (`code/engineer.py`): boosted trees, the memory network and the Bayes-rule network on exact measurements, also after correcting for the aim error seen on local attempts. This is the best an engineer could do here.
 
-All of 5 to 7 may get the same two-number correction from the local attempts, pulled towards "change nothing". Every setting is picked on the practice sites, from the same list for every method. For scale: the true odds themselves, and the world model with another site's memory.
+Methods 3 and 6 to 8 may get the same two-number correction from the local attempts, unless they already use the local labels with Bayes' rule. Every setting, and **one winner per group and number of attempts**, is picked on the practice sites and written to `code/choices.json` before freezing. Only those winners count for the marks. Tried per number of attempts: 320 settings for the world model, 199 for doing nothing and the small classifiers, 10 for "label the logs yourself" plus 72 for its labeller, 36 for the direct networks. For scale: the true odds themselves, and the world model with another site's memory.
 
-### Pass marks (draft)
+### Pass marks
 
-The score is the Brier score (the squared gap between the stated odds and what happened; lower is better) against the true odds. "Beats" means the 95% interval of the difference, resampling whole sites, stays above zero. Each mark must hold for each of the 3 world models.
+**The score** is the Brier score a method would get on average over fresh tries of the same grab: (p - m)² + m(1 - m), where p is the stated odds and m the share of the 40 redraws that failed. Lower is better. The noise in m cancels out.
 
-1. **Useful.** With 50 local attempts and only local labels, the world model beats the best small classifier (2) and is better on more than half of the test sites.
-2. **Honest.** With 50 local attempts, of the grabs given 30 to 40%, the true failure rate is inside 30 to 40% or its 95% interval overlaps it. The average gap over all ten bins is at most 5 points.
+**A passes against B** when, for each of the 3 world models, the 95% interval of the gain stays above zero, and the average gain is at least 0.005. That is about 4.5% of the way from the site average to the true odds. Whole sites are resampled 10,000 times. It is "no useful gain" when the interval of the average gain stays below 0.005, and "unclear" otherwise. With 80 sites a true gain of 0.010 passes at least 95% of the time and 0.0075 about 80%, but a true gain of exactly 0.005 only about half the time.
+
+1. **Useful.** With 50 local attempts and only local labels, the world model passes against the best of 1, 2 and 3.
+2. **Honest.** With 50 local attempts, for each model: the average gap between stated and true odds over ten bins is at most 5 points (upper 95% limit); the average gap per site is at most 1 point worse than the site average's; and of the grabs given 30 to 40%, at least 200, the 95% interval of the true rate lies inside 25 to 45%.
 3. **Lasts.** Mark 1 also holds at 100 attempts.
-4. **Beats the engineer.** With 50 local attempts it beats the classifier on exact measurements (3) and the site average (1).
-5. **It is the forecast that helps.** When everyone may use the other sites' labels, the world model (6) beats the best direct network that sees the same pictures (5), at 50 local attempts.
+4. **Beats an engineer who has only the local attempts.** With 50 local attempts it passes against 4 and against 1.
+5. **It is the forecast that helps.** When everyone may use the other sites' labels, 7 passes against the best of 6, and against its own twin without the forecast, at 50 local attempts.
+6. **A new question** (reported, not part of the verdict). "Dropped, or tilted more than 20 degrees?" is labelled only at the local site. With 50 local attempts the world model passes against the best of 1, 2, 3 and the direct networks of 6, corrected with the same 50 labels.
 
-**It's wrong if** mark 1 fails, or if the lead is gone by 250 attempts. If mark 5 fails, the world model isn't what helps: experience from other sites is, and an ordinary network gets it too. Then that goes first in the results.
+`code/marks.py` works all of this out, and prints beside it how the world model compares with 8, with exact measurements at 100 and 250 attempts, and with another site's memory. If the engineer with the logs is better, the opening summary says so.
 
-**What I expect.** 1, 2 and 3 pass, because the world model has seen 76,800 other attempts. 4 is a coin toss. 5 probably fails.
+**The verdict** comes from one rule in the code:
 
-**The verdict** follows from the marks: *holds* if all five pass and round 2 agrees; *fails* if mark 1 or its round 2 version fails; *mixed* otherwise.
+- **Fails** if mark 1 is not passed, or mark 2 is missed, or the lead of mark 1 is "no useful gain" at 250 attempts, or mark 1 is "no useful gain" on both sets of sites in round 2a.
+- **Holds** if marks 1 to 5 pass, the lead at 250 passes, mark 1 passes on both sets of round 2a, and round 2b does not disagree.
+- **Mixed** otherwise.
 
-## Round 2: real robots (outline, to be settled and frozen before its test data is opened)
+If mark 5 is not passed, the first line of the results says that an ordinary network with the same logs was not shown to be worse.
 
-The strongest objection to round 1 is that everything is simulated. [RoboArena](https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026) (MIT licence, no login) has 10,783 real attempts by robot policies at about a dozen sites, with a success label for each; 89% fail. `code/real_get.py` keeps 16 small frames per attempt.
+**What I expect.** Before the loophole check I expected 1, 2 and 3 to pass, 4 to be a coin toss and 5 to fail. With "label the logs yourself" added, mark 1 is a coin toss too.
 
-- Hold out one site at a time. Ask before the attempt, from the first picture, the instruction and which policy will run.
-- World model: forecasts the code of the last picture. Rivals: the site average, the policy's average, a small classifier on the first picture, and a direct network trained on the other sites' labels.
-- **Traps:** the length of an attempt and the recorded moves give the outcome away, so they can't be used. Several policies run on one scene, so split by session. One site has 41% of the attempts and one judge. There are only about nine sites, so intervals will be wide.
+## Round 2
 
-## Not checked yet
+**2a. Sites outside the training range** (simulated, decides). The strongest objection to round 1 is that its new sites look like the training sites. Two new sets of 40 sites, 250 attempts and 100 scored grabs each. Nothing is retrained and every choice stays as frozen.
 
-- Whether a company would want this. That needs people to ask, not a test.
-- Whether forecasts help more when attempts are much longer than one grab.
+- *Physics outside:* friction, weights, grip, calibration and shakiness all lie beyond the training range, by up to half its width.
+- *Looks outside:* camera, light and table colour do.
+
+Marks 1 and 2 are worked out again on each set.
+
+**2b. Real robots** (supports, can turn "holds" into "mixed" but nothing into "fails"). [RoboArena](https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026) (MIT licence, no login) has 10,783 real attempts by robot policies, with a success label for each; 89% fail. Where the robot stands explains only about 2% of the outcome there, so it can't test adapting to a site. It can test whether **a forecast from the first picture helps on real robots at a held-out site**. The details get frozen separately before any picture-based method is scored on a test site:
+
+- FrodoBots (560 sessions) is the practice site. Test sites, held out one at a time: Berkeley, Austin, Montreal, Yonsei, UPenn, Stanford and NVIDIA. Washington is reported but not counted.
+- Local attempts are the earliest whole sessions, until 50 or 100 attempts. All later sessions are scored.
+- Allowed: the first picture, the instruction and which policy runs. Banned: length, moves, file size, wrist view, notes, and anything from the same session.
+- A t interval over the 7 sites, each weighted equally. "Agrees" if it is above zero, "disagrees" if it is below zero or within 0.007 of zero on both sides, "too weak to say" otherwise.
+
+## Limits known before the start
+
+- One grab lasts about a second. Forecasts might help more when attempts are longer.
+- The world model stays fixed at a new site and adapts only through its memory. Tuning it on the local attempts might do better.
+- The interval covers new sites for these 3 trained models, not new training runs.
+- Whether a company would want this needs people to ask, not a test.
 
 ## Changes after this was written
 
 - 28 December 2026, 19:30, before any test: the MacBook made all recordings and began training the first world model. The work then moved to a cloud machine, where the recordings are made again from the same seeds.
 - 29 December 2026, 03:40 UTC, before any test: the cloud machine has 4 processor cores and no graphics chip, so sizes will be measured first and cut if needed. Any cut is made for the world model and its direct rival alike and is written down here.
+- 29 December 2026, 04:30 UTC, before any test: four critics looked for loopholes and four others tried to prove them wrong. What changed:
+  - Added rival 3. The world model learned from 76,800 unlabelled recordings that no ordinary method was allowed to use.
+  - Added the Bayes-rule networks, boosted trees and the aim correction. The "best a good engineer could do" was too weak.
+  - Mark 5 now compares two networks that differ only in the forecast. Before, they differed in four other ways.
+  - Mark 2 could be passed by saying the same number for every grab. It now also looks at each site.
+  - "Passes" now needs a gain of at least 0.005, because with 80 sites a trivial difference would always pass.
+  - The verdict rule contradicted itself about 250 attempts. It is now one rule in the code.
+  - The world model and the direct network now train for the same number of steps, and the direct network's own eye also learns from the later pictures.
+  - The clause "better on more than half of the test sites" was dropped, because the new margin does its job. The share is still reported.
+  - Mark 6 and round 2a are new.
+- A close-up cut with each site's true camera was tried on practice sites by a critic and was no better (0.2098 against 0.2086 at 50 attempts), so the simple one stays.
+- Before round 2 was frozen, critics read the success labels of all RoboArena sites and scored three rivals without pictures (the other sites' rate, the site average and the policy average). The test sites and the "too weak" limit were set after seeing that. No picture, forecast or world model was scored.

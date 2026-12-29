@@ -3,7 +3,7 @@ Needs the file list and the session notes from the dataset page (tree.json, meta
 import json, re, os, sys, io, time, threading, urllib.request, urllib.parse, urllib.error, numpy as np, yaml, av
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
-SRC, OUT = sys.argv[1], os.path.expanduser("~/larcx-wm/_run/answer-not-video/real"); B = "https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026/resolve/main/"; AT = [0, 5, 10, 20, 30, 50, 80, 110, 140, 170, 200, 240, 280, 320, 360, 10 ** 9]
+SRC, OUT = sys.argv[1], os.path.join(os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")), "real"); os.makedirs(f"{OUT}/frames", exist_ok=True); B = "https://huggingface.co/datasets/RoboArena/DataDump_07-17-2026/resolve/main/"; AT = [0, 5, 10, 20, 30, 50, 80, 110, 140, 170, 200, 240, 280, 320, 360, 10 ** 9]
 SITES = dict(frodobots="frodo", berkeley="berk|bekel|ucb|bair", austin="austin|ut ", montreal="montr|udem|mila", yonsei="yonsei", upenn="penn", stanford="stanf", nvidia="nvidia", washington="wash|uw"); MAIN = "pi0_droid paligemma_fast_droid paligemma_fast_specialist_droid paligemma_vq_droid paligemma_diffusion_droid pi0_fast_droid paligemma_binning_droid pi05_droid".split()
 site = lambda s: next((k for k, p in SITES.items() if re.search(p, str(s).lower())), "other")
 size = {t["path"]: t["size"] for t in json.load(open(f"{SRC}/tree.json")) if t["type"] == "file"}; by = {}

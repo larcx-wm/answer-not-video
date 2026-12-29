@@ -1,4 +1,4 @@
-"""Learners that see only a few local attempts, done for all sites at once.
+"""Learners that see only a few local attempts, done for all sites at once, and the exact measurements.
 gpc: a Bayesian classifier (Laplace approximation) with a straight-line or a smooth kernel. It starts from the other sites' failure rate and moves only as far as the local attempts justify, so its odds don't run to 0 or 1 on 50 attempts.
 platt: the usual two-number correction of stated odds, pulled towards "change nothing"."""
 import numpy as np, torch
@@ -27,3 +27,19 @@ def platt(l, y, lq, sa, sb):
 
 
 def rate(y, m, base, k): return np.repeat(((np.sum(y, 1) + k * base) / (y.shape[1] + k))[:, None], m, 1)
+
+
+def plan_np(p): return np.stack([p[..., 0] * 20, p[..., 1] * 20, np.sin(2 * p[..., 2]), np.cos(2 * p[..., 2]), p[..., 3] * 25, np.log(p[..., 4]) - .9, p[..., 5] * 3 - 3.3, p[..., 4] / 2.5 - 1.2], -1)
+def squash(tr, *xs, k=None):
+    """Same scaling for every input: centre and scale with the other sites' recordings (no labels), then keep the k strongest directions."""
+    m, s = tr.mean(0), tr.std(0) + 1e-6; T = (tr - m) / s
+    if k and k < T.shape[1]: V = np.linalg.eigh(T.T @ T)[1][:, ::-1][:, :k]; sd = (T @ V).std(0) + 1e-6; return [(((x - m) / s) @ V) / sd for x in xs]
+    return [(x - m) / s for x in xs]
+
+
+def measure(scene, plan):
+    """The same 21 exact measurements as gen.hand, for whole arrays. Used to measure again after the plan is corrected for a site's aim error."""
+    k, S, h, pos, yaw = scene[..., 0].astype(int), scene[..., 1:4], scene[..., 4:7], scene[..., 7:9], scene[..., 9]; c, s = np.cos(yaw), np.sin(yaw); d = plan[..., :2] - pos; off, along = c * d[..., 0] + s * d[..., 1], -s * d[..., 0] + c * d[..., 1]; a = (plan[..., 2] - yaw + np.pi / 2) % np.pi - np.pi / 2
+    hw = S[..., 0]; hl = np.where(k == 1, S[..., 0], S[..., 1]); wide = np.abs(np.cos(a)) * hw + np.abs(np.sin(a)) * hl; top = np.choose(k, [2 * S[..., 2], 2 * S[..., 2], 2 * S[..., 0], 2 * S[..., 2], 2 * np.maximum(S[..., 2], h[..., 2])]); bar, knob = S.prod(-1), h.prod(-1)
+    com = np.where(k == 4, 2.2 * knob * (S[..., 1] + h[..., 1]) / np.maximum(bar + 2.2 * knob, 1e-12), 0); vol = np.choose(k, [8 * bar, 2 * np.pi * S[..., 0] ** 2 * S[..., 2], 2 * np.pi * S[..., 0] ** 2 * S[..., 1], 4 / 3 * np.pi * bar, 8 * (bar + knob)]) * 1e4
+    return np.concatenate([np.stack([off, along, np.abs(along - com), np.abs(a), np.sin(a) ** 2, wide, .042 - wide - np.abs(off), top, plan[..., 3] / top, np.maximum(plan[..., 3] - .012, .002), plan[..., 4], plan[..., 5], vol, plan[..., 4] / vol, hw, hl], -1), np.eye(5)[k]], -1)

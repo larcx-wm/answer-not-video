@@ -25,3 +25,4 @@ _run/
 metas.json
 tree.json
 rows.json
+!results/*.npz
