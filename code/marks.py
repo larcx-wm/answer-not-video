@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); MARGIN = .005; ch = json.load
 class Marks:
     def __init__(s, path):
         s.D = np.load(path); s.S = len(s.D["A"]); s.seeds = sorted({int(k.split("|s")[1]) for k in s.D.files if k.startswith("A|ahead|")}); g = np.random.default_rng(12345); s.W = np.stack([np.bincount(g.integers(0, s.S, s.S), minlength=s.S) for _ in range(10000)]) / s.S
-    def odds(s, m, n, k, u="A"): return np.stack([s.D[f"{u}|{m}|{n}|{r}|s{k if f'{u}|{m}|{n}|{r}|s{k}' in s.D else 0}"] for r in range(3 if n < 250 else 1)]).astype(float)       # picks x sites x grabs
+    def odds(s, m, n, k, u="A"): return np.stack([s.D[f"{u}|{m}|{n}|{r}|s{k if f'{u}|{m}|{n}|{r}|s{k}' in s.D else s.seeds[0]}"] for r in range(3 if n < 250 else 1)]).astype(float)       # picks x sites x grabs
     def loss(s, m, n, k, u="A"): o = s.D[u].astype(float); return ((s.odds(m, n, k, u) - o) ** 2 + o * (1 - o)).mean((0, 2))                                      # one number per site
     def beats(s, a, b, n, u="A"):
         """Start k of a against start k of b, whole sites resampled 10,000 times."""
@@ -41,7 +41,7 @@ def all_marks(path):
     r["not a mark: small classifiers only"] = [M.beats(w("world", n), w("small", n), n) for n in (50, 100, 250)]
     r["not a mark: engineer with the logs"] = [M.beats(w("world", n), w("engineer", n), n) for n in (50, 100, 250)] + [M.beats(w("reader", n), w("engineer", n), n) for n in (50, 100, 250)]
     r["not a mark: exact measurements"] = [M.beats(w("world", n), "hand", n) for n in (100, 250)]
-    r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats(w("world", 50), "ahead_nomem", 50)]
+    r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats("ahead", "ahead_nomem", 50)]
     r["not a mark: honesty of others"] = [M.honest(m, 50) for m in dict.fromkeys([w("rival", 50), w("direct", 50), "direct_wmf", "hand", w("engineer", 50), "rate"])]
     return M, r
 
