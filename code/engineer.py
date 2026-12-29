@@ -27,7 +27,7 @@ class Coded(nn.Module):
 
 def bayes(X, XQ, name, true=None, prior=None, fits=3, steps=2500, pull=.01):
     """X: training sites x attempts x numbers. XQ(n, r) -> measurements of the split. Averages the odds over the site codes that fit the local labels."""
-    m, s = X.reshape(-1, X.shape[-1]).mean(0), X.reshape(-1, X.shape[-1]).std(0) + 1e-6; Xt, yt = T((X - m) / s).flatten(0, 1), T(Yt).flatten(); site = torch.arange(ST).repeat_interleave(NT); acc = {}
+    m, s = X.reshape(-1, X.shape[-1]).mean(0), X.reshape(-1, X.shape[-1]).std(0) + 1e-6; Xt = T((X - m) / s).flatten(0, 1); site = torch.arange(ST).repeat_interleave(X.shape[1]); yt = T(np.tile(Yt, (1, X.shape[1] // NT))).flatten(); acc = {}
     for fit in range(fits):
         torch.manual_seed(100 * fit + 1); E = nn.Parameter(.1 * torch.randn(ST, 3)) if true is None else T(true); f = Coded(X.shape[-1], E.shape[1]); ps = [*f.parameters()] + ([E] if true is None else []); o = torch.optim.AdamW([dict(params=f.parameters(), weight_decay=.01)] + ([dict(params=[E], weight_decay=0, lr=1e-2)] if true is None else []), 2e-3); sch = torch.optim.lr_scheduler.CosineAnnealingLR(o, steps)
         for _ in range(steps):
@@ -52,5 +52,6 @@ if __name__ == "__main__":
     bayes(plain, lambda n, r: D["hand"], "site"); bayes(aim_t, lambda n, r: fixed[n, r], "site_aim")
     dial = lambda st: np.r_[np.log([st["mu"], st["dens"], st["grip"], st["shake"]]), st["bias"]]; E = np.stack([dial(gen.site_of("train", s)) for s in range(ST)]); m, s = E.mean(0), E.std(0); lo, hi = (E.min(0) - m) / s, (E.max(0) - m) / s
     bayes(plain, lambda n, r: D["hand"], "site_dials", (E - m) / s, lo + (hi - lo) * np.random.default_rng(3).random((2000, 7)))
-    for seed in SEEDS: z = lambda w, d: np.concatenate([np.load(f"{RUN}/z_{w}_s{seed}.npy")[:, :, 0], plan_np(d["plan"])], -1).astype(float); zq = z(q, D); bayes(z("train", TR), lambda n, r: zq, f"site_z_s{seed}")
+    for seed in SEEDS:                                                                       # all versions of the training pictures, as the networks get them
+        zt = np.load(f"{RUN}/z_train_s{seed}.npy")[..., 0, :]; X = np.concatenate([np.concatenate([v, plan_np(TR["plan"])], -1) for v in zt], 1).astype(float); zq = np.concatenate([np.load(f"{RUN}/z_{q}_s{seed}.npy")[:, :, 0], plan_np(D["plan"])], -1).astype(float); bayes(X, lambda n, r: zq, f"site_z_s{seed}")
     np.savez(f"{RUN}/engineer_{q}.npz", **O); print("saved")

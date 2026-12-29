@@ -17,6 +17,7 @@ from nets import *
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video"))
 STEPS = dict(eye=5000, pixels=5000, memory=4000, direct=4000, head=2000)
 SOURCES = ("own", "wm", "both", "hand", "wmf")
+VIEWS = 4
 K, W, B = 200, 48, 256                                   # attempts that can be remembered, sites per step, attempts per step for the eyes
 dev = device(); bce = F.binary_cross_entropy_with_logits
 T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32, device=dev)
@@ -31,8 +32,8 @@ def remember(n, some=None):
 
 
 def codes_of(q, src):
-    """What a direct network sees: attempts x (before, after closing, end) x numbers."""
-    if src == "hand": return np.load(f"{RUN}/{q}.npz")["hand"][:, :, None]
+    """What a direct network sees: attempts x (before, after closing, end) x numbers. For the training sites there is a first axis with VIEWS versions."""
+    if src == "hand": a = np.load(f"{RUN}/{q}.npz")["hand"][:, :, None]; return a[None] if q == "train" else a
     return np.concatenate([np.load(f"{RUN}/{c}_{q}_{tag}.npy") for c in dict(own="x", wm="z", wmf="z", both="xz")[src]], -1)
 
 
@@ -45,6 +46,14 @@ def forecast(w, z, p, keep):
     c = w.read(torch.cat([z[:, :K].flatten(2), p[:, :K]], -1), keep); return *w.f(z[:, K:, 0], p[:, K:], c[:, None].expand(-1, z.shape[1] - K, -1)), c
 
 
+def vary(x, same=1):
+    """Other colours, another brightness and a small shift. Every run of `same` pictures in a row gets the same change.
+    Without this both eyes learned the training pictures by heart, and with them how those grabs ended."""
+    n = len(x) // same; x = x.float(); r = torch.arange(len(x), device=dev)[:, None, None]; each = lambda a: a.repeat_interleave(same, 0); at = lambda: each(torch.arange(64, device=dev)[None] + torch.randint(-3, 4, (n, 1), device=dev)).clamp(0, 63)
+    x = x[r, at()[:, :, None], at()[:, None]]; x = torch.gather(x, 3, each(torch.rand(n, 3, device=dev).argsort(1))[:, None, None].expand(-1, 64, 64, -1))
+    return (x * each(.7 + .6 * torch.rand(n, 1, 1, 3, device=dev)) + each(40 * torch.rand(n, 1, 1, 1, device=dev) - 20)).clamp(0, 255)
+
+
 class Best:
     """Keeps the version that does best on the practice sites and says when it was found."""
     def __init__(s, path): s.v, s.at, s.path = 9e9, 0, path
@@ -53,28 +62,22 @@ class Best:
 
 
 def shuffled(*xs):
-    """A batch of sites with their attempts in random order."""
-    i = torch.randint(len(xs[0]), (W,), device=dev)[:, None]; j = torch.rand(W, xs[0].shape[1], device=dev).argsort(1); return [x[i, j] for x in xs]
+    """A batch of sites with their attempts in random order. Codes come first and hold several versions of every site (other colours and shift); one is drawn per site."""
+    v = torch.randint(len(xs[0]), (W,), device=dev)[:, None]; i = torch.randint(len(xs[1]), (W,), device=dev)[:, None]; j = torch.rand(W, xs[1].shape[1], device=dev).argsort(1); return [xs[0][v, i, j], *(x[i, j] for x in xs[1:])]
 
 
 def eye(n):
     I = pictures("train").reshape(-1, 3, 64, 64, 3); V = np.array(pictures("practice")[:, :NV:5]).reshape(-1, 3, 64, 64, 3); p, pv = P.flatten(0, 1), PV[:, ::5].flatten(0, 1)
     w = World().to(dev); pre = Forecast(0).to(dev); ps, o, sch = adam([*w.eye.parameters(), *pre.parameters()], 1e-3, n); none = lambda k: torch.zeros(k, 0, device=dev)
     for it in range(1, n + 1):
-        i = np.random.randint(len(I), size=B); z = w.eye(torch.from_numpy(I[i]).to(dev).flatten(0, 1)).view(B, 3, -1); a, b = pre(z[:, 0], p[i], none(B))
+        i = np.random.randint(len(I), size=B); z = w.eye(vary(torch.from_numpy(I[i]).to(dev).flatten(0, 1), 3)).view(B, 3, -1); a, b = pre(z[:, 0], p[i], none(B))
         miss = F.mse_loss(a, z[:, 1]) + F.mse_loss(b, z[:, 2]); spread = sigreg(z.flatten(0, 1)); step(miss + .05 * spread, ps, o, sch)
         if it % 500 == 0:
             w.eval(); pre.eval()
-            with torch.no_grad(): z = torch.cat([w.eye(torch.from_numpy(q).to(dev)) for q in np.array_split(V.reshape(-1, 64, 64, 3), 12)]).view(-1, 3, DZ); a, b = pre(z[:, 0], pv, none(len(z))); v = z.flatten(0, 1).var(0).mean()
-            log(it, f"train {miss.item():.3f}, evenness {spread.item():.2f} | practice sites: share missed after closing {F.mse_loss(a, z[:, 1]) / v:.3f}, at the end {F.mse_loss(b, z[:, 2]) / v:.3f}, spread {v ** .5:.2f}"); w.train(); pre.train()
+            def missed(J, q):
+                with torch.no_grad(): z = torch.cat([w.eye(torch.from_numpy(a).to(dev)) for a in np.array_split(J.reshape(-1, 64, 64, 3), 12)]).view(-1, 3, DZ); a, b = pre(z[:, 0], q, none(len(z))); return F.mse_loss(a, z[:, 1]).item(), F.mse_loss(b, z[:, 2]).item(), z.flatten(0, 1).var(0).mean().item() ** .5
+            k = np.arange(0, len(I), 38); log(it, f"evenness {spread.item():.2f} | missed after closing, at the end, spread: training sites %.3f %.3f %.2f, practice sites %.3f %.3f %.2f" % (*missed(I[k], p[k]), *missed(V, pv))); w.train(); pre.train()
             torch.save(w.eye.state_dict(), f"{RUN}/eye_{tag}.pt")
-
-
-def vary(x):
-    """Other colours, brightness and a small shift for every picture. Without this the direct network's eye learned the training pictures by heart."""
-    n = len(x); x = x.float(); at = lambda: (torch.arange(64, device=dev)[None] + torch.randint(-3, 4, (n, 1), device=dev)).clamp(0, 63); r = torch.arange(n, device=dev)[:, None, None]
-    x = x[r, at()[:, :, None], at()[:, None]]; x = torch.gather(x, 3, torch.rand(n, 3, device=dev).argsort(1)[:, None, None].expand(-1, 64, 64, -1))
-    return (x * (.7 + .6 * torch.rand(n, 1, 1, 3, device=dev)) + 40 * torch.rand(n, 1, 1, 1, device=dev) - 20).clamp(0, 255)
 
 
 def pixels(n):
@@ -102,12 +105,12 @@ def memory(n):
         z, p = shuffled(Z, P); a, b, _ = forecast(w, z, p, remember(W)); step(F.mse_loss(a, z[:, K:, 1]) + F.mse_loss(b, z[:, K:, 2]), ps, o, sch)
         if it % 200 == 0:
             r = [missed(ZV, PV, k) for k in (0, 50, 200)]; best(sum(r[1]) + sum(r[2]), it, lambda: dict(read=w.read.state_dict(), f=w.f.state_dict()))
-            if it % 1000 == 0: tr = missed(Z[::8], P[::8], 50); log(it, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best at {best.at}")
+            if it % 1000 == 0: tr = missed(Z[0, ::8], P[::8], 50); log(it, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best at {best.at}")
 
 
 def direct(n, src):
-    Z, ZV = T(codes_of("train", src)), T(codes_of("practice", src)[:, :NV]); lab = int(os.environ.get("LAB", len(Z))); name = f"{src}_{tag}" + (f"_L{lab}" if lab < len(Z) else ""); q = np.sort(np.random.default_rng(5 + seed).permutation(len(Z))[:lab]); w = load_world() if src == "wmf" else None
-    m, s = Z[:, :, 0].mean((0, 1)), Z[:, :, 0].std((0, 1)) + 1e-3; am, sd = (Z[:, :, 1:].mean((0, 1)).flatten(), Z[:, :, 1:].std((0, 1)).flatten() + 1e-3) if w else (None, None); Z, y, p = Z[q], Y[q], P[q]; layers = int(os.environ.get("LAYERS", 3))
+    Z, ZV = T(codes_of("train", src)), T(codes_of("practice", src)[:, :NV]); ST = Z.shape[1]; lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); q = np.sort(np.random.default_rng(5 + seed).permutation(ST)[:lab]); w = load_world() if src == "wmf" else None
+    m, s = Z[..., 0, :].mean((0, 1, 2)), Z[..., 0, :].std((0, 1, 2)) + 1e-3; am, sd = (Z[..., 1:, :].mean((0, 1, 2)).flatten(), Z[..., 1:, :].std((0, 1, 2)).flatten() + 1e-3) if w else (None, None); Z, y, p = Z[:, q], Y[q], P[q]; layers = int(os.environ.get("LAYERS", 3))
     d = Direct(Z.shape[-1], src != "hand", 2 * DZ if w else 0, layers).to(dev); ps, o, sch = adam(d.parameters(), 5e-4, n); best = Best(f"{RUN}/direct_{name}.pt")
     for g in o.param_groups: g["weight_decay"] = .03
     def ask(z, p, y, keep):
@@ -143,9 +146,11 @@ def head(n):
 
 
 def codes(src):
-    name, q = src.split("_"); s = torch.load(f"{RUN}/{dict(z='eye', x='pixels')[name]}_{tag}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s))
-    with torch.no_grad(): np.save(f"{RUN}/{name}_{q}_{tag}.npy", np.stack([torch.cat([e(b) for b in torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev).split(600)]).view(-1, 3, DZ).cpu().numpy() for site in pictures(q)]))
-    log(src, "saved")
+    name, q = src.split("_"); s = torch.load(f"{RUN}/{dict(z='eye', x='pixels')[name]}_{tag}.pt", map_location=dev); e = Eye().to(dev).eval(); e.load_state_dict(s.get("eye", s)); views = VIEWS if q == "train" else 1; o = []
+    with torch.no_grad():
+        for v in range(views):                             # version 0 is the real picture; the others change a whole site at once, as if it were another site
+            o.append(np.stack([torch.cat([e(b) for b in (lambda x: vary(x, len(x)) if v else x)(torch.from_numpy(np.array(site).reshape(-1, 64, 64, 3)).to(dev)).split(600)]).view(-1, 3, DZ).cpu().numpy() for site in pictures(q)]))
+    np.save(f"{RUN}/{name}_{q}_{tag}.npy", np.stack(o) if q == "train" else o[0]); log(src, "saved")
 
 
 if __name__ == "__main__":

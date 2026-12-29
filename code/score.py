@@ -30,7 +30,7 @@ def inputs(q, seed, m, n, r, k, D):
     S = len(D["plan"]); j = pick(S, n, r); i = np.arange(S)[:, None]; TR = np.load(f"{RUN}/train.npz"); P, TP = plan_np(D["plan"]), plan_np(TR["plan"]).reshape(-1, 8); sub = np.random.default_rng(0).permutation(len(TP))[:8000]; pa, pb = squash(TP, P[i, j], P[:, NA:]); plus = lambda a, b: (np.concatenate([a, pa], -1), np.concatenate([b, pb], -1))
     if m == "hand": return squash(TR["hand"].reshape(-1, 21)[sub].astype(float), D["hand"][i, j].astype(float), D["hand"][:, NA:].astype(float))
     if m.startswith("dino"): z = np.load(f"{RUN}/{m}_{q}.npy").astype(float); return plus(*squash(np.load(f"{RUN}/{m}_train.npy").astype(float), z[i, j], z[:, NA:], k=k))
-    z = np.load(f"{RUN}/z_{q}_s{seed}.npy", mmap_mode="r"); zt = np.load(f"{RUN}/z_train_s{seed}.npy", mmap_mode="r").reshape(-1, 3, DZ)[np.sort(sub)].astype(float)
+    z = np.load(f"{RUN}/z_{q}_s{seed}.npy", mmap_mode="r"); zt = np.load(f"{RUN}/z_train_s{seed}.npy", mmap_mode="r")[0].reshape(-1, 3, DZ)[np.sort(sub)].astype(float)
     if m == "now": z = np.array(z[:, :, 0], float); return plus(*squash(zt[:, 0], z[i, j], z[:, NA:], k=k))
     L = np.load(f"{RUN}/look_{q}_s{seed}.npz"); after = zt[:, 1:].reshape(-1, 2 * DZ)
     if m == "ahead_nomem": a = L["ahead|0"].astype(float); return squash(after, a[i, j], a[:, NA:], k=k)

@@ -14,7 +14,7 @@ from look import NS, NA, pick
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")); HERE = os.path.dirname(os.path.abspath(__file__)); STEPS = int(os.environ.get("STEPS", 3000)); K, W = 200, 48
 q, seed = sys.argv[1], int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[auto {q} {tag}] {time.time() - t0:5.0f}s", *a, flush=True); torch.manual_seed(7000 + seed); rng = np.random.default_rng(7000 + seed); cf = f"{HERE}/choices_auto_{tag}.json"
 D, TR = np.load(f"{RUN}/{q}.npz"), np.load(f"{RUN}/train.npz"); base = float(TR["fail"].mean()); Y = np.stack([D["fail"], D["fail"] | (D["tilt"] > 20)]).astype(float); S, N = D["plan"].shape[:2]; rows = np.arange(S)[:, None]
-Z, ZT, L = np.load(f"{RUN}/z_{q}_{tag}.npy"), np.load(f"{RUN}/z_train_{tag}.npy"), np.load(f"{RUN}/look_{q}_{tag}.npz"); some = rng.permutation(ZT.shape[0] * ZT.shape[1])[:8000]
+Z, ZT, L = np.load(f"{RUN}/z_{q}_{tag}.npy"), np.load(f"{RUN}/z_train_{tag}.npy"), np.load(f"{RUN}/look_{q}_{tag}.npz"); ZV, ZT = ZT, ZT[0]; some = rng.permutation(ZT.shape[0] * ZT.shape[1])[:8000]
 ending = lambda z, both: (np.concatenate([z[..., 1, :], z[..., 2, :]], -1) if both else z[..., 2, :]).astype(float); end_train = {b: ending(ZT, b).reshape(-1, 128 if b else 64) for b in (0, 1)}
 
 
@@ -45,7 +45,7 @@ for u in (0, 1):
         for s in range(S): G[:, u, c, s] = gpc(a[[s]], Y[u][rows, j][[s]], b[None], base, amp, ls)[0]
 log("labelled", G.shape)
 
-T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32); P, z = plan_in(T(TR["plan"])), T(ZT); G = torch.from_numpy(G.reshape(*ZT.shape[:2], -1)); w = World().eval(); m = torch.load(f"{RUN}/memory_{tag}.pt"); w.read.load_state_dict(m["read"]); w.requires_grad_(False)
+T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32); P, z = plan_in(T(TR["plan"])), T(ZV); G = torch.from_numpy(G.reshape(*ZT.shape[:2], -1)); w = World().eval(); m = torch.load(f"{RUN}/memory_{tag}.pt"); w.read.load_state_dict(m["read"]); w.requires_grad_(False)
 F2 = dict(auto=Trunk(DZ, G.shape[-1], 0), auto_mem=Trunk(DZ, G.shape[-1], DC)); O = {k: adam(f.parameters(), 1e-3, STEPS) for k, f in F2.items()}; PQ, ZQ = plan_in(T(D["plan"])), T(Z[:, :, 0]); marks = [STEPS // 4, STEPS // 2, 3 * STEPS // 4, STEPS]; out = {}
 for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
 
@@ -66,7 +66,7 @@ def answers(k, f):
 
 
 for it in range(1, STEPS + 1):
-    i = torch.randint(len(z), (W,))[:, None]; j = torch.rand(W, z.shape[1]).argsort(1); a, p, g = z[i, j], P[i, j], G[i, j[:, K:]]; keep = torch.arange(K)[None] < torch.exp(torch.rand(W, 1) * np.log(K + 1))
+    v = torch.randint(len(z), (W,))[:, None]; i = torch.randint(len(P), (W,))[:, None]; j = torch.rand(W, P.shape[1]).argsort(1); a, p, g = z[v, i, j], P[i, j], G[i, j[:, K:]]; keep = torch.arange(K)[None] < torch.exp(torch.rand(W, 1) * np.log(K + 1))
     with torch.no_grad(), torch.autocast("cpu", torch.bfloat16): site = w.read(torch.cat([a[:, :K].flatten(2), p[:, :K]], -1), keep)[:, None].expand(-1, a.shape[1] - K, -1)
     for k, f in F2.items(): step(F.binary_cross_entropy_with_logits(f(a[:, K:, 0], p[:, K:], site[..., :0] if k == "auto" else site), g), *O[k])
     if it in marks:

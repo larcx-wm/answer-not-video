@@ -79,11 +79,11 @@ if __name__ == "__main__":
     if what == "practice":
         H = {k: held_out("frodobots", k) for k in SEEDS}; ch = {}; print("later frames missed, as a share of 'nothing changes': %.3f" % np.mean([H[k]["missed"] for k in SEEDS]))
         for u, n in itertools.product((0, 1), NS):
-            want = dict(rate=PULL, policy=PL, direct=PL, twin=PL, small=GRID, ahead=GRID, ahead_seen=GRID); sc = {}
+            want = dict(rate=PULL, policy=PL, direct=PL, twin=PL, small=GRID, ahead=GRID, ahead_seen=GRID); sc, all_sc = {}, {}
             for k in SEEDS:
                 o, y = answers(H[k], k, u, n, want)
-                for c, p in o.items(): sc.setdefault(c, []).append(((p - y) ** 2).mean())
-            for m in want: c = min((c for q, c in sc if q == m), key=lambda c: np.mean(sc[m, c])); ch[f"{u}|{m}|{n}"] = c; sc[m] = np.mean(sc[m, c])
+                for c, p in o.items(): all_sc.setdefault(c, []).append(((p - y) ** 2).mean())
+            for m in want: c = min((c for q, c in all_sc if q == m), key=lambda c: np.mean(all_sc[m, c])); ch[f"{u}|{m}|{n}"] = c; sc[m] = np.mean(all_sc[m, c])
             lab = [(*ch[f"{u}|ahead_seen|{n}"], *p) for p in PL]; o = [answers(H[k], k, u, n, dict(self=lab)) for k in SEEDS]; b = {c: np.mean([((a["self", c] - y) ** 2).mean() for a, y in o]) for c in lab}; ch[f"{u}|self|{n}"] = min(b, key=b.get); sc["self"] = min(b.values()); ch[f"{u}|swapped|{n}"] = ch[f"{u}|ahead|{n}"]
             ch[f"pick|{u}|world|{n}"], ch[f"pick|{u}|rival|{n}"] = min(WORLD, key=sc.get), min(RIVAL, key=sc.get); print(names[u], n, "local attempts,", len(y), "scored:", {m: round(float(sc[m]), 4) for m in (*want, "self")}, "| chosen:", ch[f"pick|{u}|world|{n}"], "against", ch[f"pick|{u}|rival|{n}"], flush=True)
         json.dump(ch, open(cf, "w"), indent=1); sys.exit()
