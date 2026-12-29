@@ -12,7 +12,7 @@ autoeye  the rival "label the logs yourself" with an eye of its own. The seed is
 
 wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the full world model is used.
 Every network after the eyes is trained with each number of steps in LENGTHS, the same list for the world model's side and its rivals, and the version that does best on
-the practice sites is kept. LAB=n uses the labels of only n of the other sites in the direct stage. STEPS=n replaces the list (for quick tests)."""
+the practice sites is kept. If that is the longest, one twice as long is tried too. MORE=1 tries only that one, on top of a finished memory stage. LAB=n uses the labels of only n of the other sites in the direct stage. STEPS=n replaces the list (for quick tests)."""
 import os, sys, time, numpy as np, torch, torch.nn.functional as F
 from nets import *
 
@@ -25,7 +25,11 @@ dev = device(); bce = F.binary_cross_entropy_with_logits
 T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32, device=dev)
 pictures = lambda q: np.load(f"{RUN}/{q}_img.npy", mmap_mode="r")
 grab = lambda I, i, k: torch.from_numpy(I[i, k]).to(dev)   # I: attempts x 3 pictures
-lengths = lambda stage: [int(os.environ["STEPS"])] if "STEPS" in os.environ else LENGTHS[stage]
+def lengths(stage, *best):
+    """The numbers of steps to try. best: the Best of every network trained in this stage."""
+    if "STEPS" in os.environ: yield int(os.environ["STEPS"]); return
+    if "MORE" not in os.environ: yield from LENGTHS[stage]
+    if any(b.at[0] == LENGTHS[stage][-1] for b in best): yield 2 * LENGTHS[stage][-1]
 
 
 def in_a(seed, n):
@@ -79,7 +83,7 @@ def coloured(x, same=1):
 
 class Best:
     """Keeps the version that does best on the practice sites and says when it was found."""
-    def __init__(s, path): s.v, s.at, s.path = 9e9, 0, path
+    def __init__(s, path): s.v, s.at, s.path = 9e9, (0, 0), path
     def __call__(s, v, it, state):
         if v < s.v: s.v, s.at = v, it; torch.save(state(), s.path)
 
@@ -121,22 +125,23 @@ def pixels(n):
 
 def memory():
     Z, ZV = T(codes_of("train", "wm", tag)), T(codes_of("practice", "wm", tag)[:, :NV]); sites = torch.from_numpy(np.flatnonzero(half_of(src)) if src else np.arange(len(Y))).to(dev); best = Best(f"{RUN}/memory_{tag}{src}.pt")
-    for n in lengths("memory"):
+    def missed(w, z, p, k):
+        with torch.no_grad(): a, b = forecast(w, z, p, remember(len(z), k)); return F.mse_loss(a, z[:, K:, 1]).item(), F.mse_loss(b, z[:, K:, 2]).item()
+    if "MORE" in os.environ: w = load_world(f"{tag}{src}"); best.v, best.at = sum(sum(missed(w, ZV, PV, k)) for k in (50, 200)), (LENGTHS["memory"][-1], 0); log(0, f"starts from the saved one, {best.v:.4f}")
+    for n in lengths("memory", best):
         again(n); w = World().to(dev); again(n + 1); ps, o, sch = adam(w.parameters(), 6e-4, n)
-        def missed(z, p, k):
-            with torch.no_grad(): a, b = forecast(w, z, p, remember(len(z), k)); return F.mse_loss(a, z[:, K:, 1]).item(), F.mse_loss(b, z[:, K:, 2]).item()
         for it in range(1, n + 1):
             _, z, p = shuffled(sites, Z, P); a, b = forecast(w, z, p, remember(W)); step(F.mse_loss(a, z[:, K:, 1]) + F.mse_loss(b, z[:, K:, 2]), ps, o, sch)
             if it % 200 == 0 or it == n:
-                r = [missed(ZV, PV, k) for k in (0, 50, 200)]; best(sum(r[1]) + sum(r[2]), (n, it), lambda: dict(w=w.state_dict()))
-                if it % (n // 2) == 0: tr = missed(Z[0, sites[::8]], P[sites[::8]], 50); log(it, "of", n, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best {best.v:.4f} at {best.at}")
+                r = [missed(w, ZV, PV, k) for k in (0, 50, 200)]; best(sum(r[1]) + sum(r[2]), (n, it), lambda: dict(w=w.state_dict()))
+                if it % (n // 2) == 0: tr = missed(w, Z[0, sites[::8]], P[sites[::8]], 50); log(it, "of", n, "practice sites, missed after closing / at the end with 0, 50, 200 past attempts:", *("%.3f/%.3f" % x for x in r), "| training sites with 50: %.3f/%.3f" % tr, f"| best {best.v:.4f} at {best.at}")
 
 
 def direct():
     Z, ZV = T(codes_of("train", src, tag)), T(codes_of("practice", src, tag)[:, :NV]); ST = len(Y); lab = int(os.environ.get("LAB", ST)); name = f"{src}_{tag}" + (f"_L{lab}" if lab < ST else ""); layers = int(os.environ.get("LAYERS", 3)); fc = Forecaster(seed, ST) if src == "wmf" else None
     q = np.random.default_rng(5 + seed).permutation(ST)[:lab]; q = torch.from_numpy(np.sort(q)).to(dev); best = Best(f"{RUN}/direct_{name}.pt")
     m, s = Z[:, q].mean((0, 1, 2)), Z[:, q].std((0, 1, 2)) + 1e-3; am, sd = (m[1:].flatten(), s[1:].flatten()) if fc else (None, None)
-    for n in lengths("direct"):
+    for n in lengths("direct", best):
         again(n); d = Direct(Z.shape[-1], src != "hand", 2 * DW if fc else 0, layers).to(dev); again(n + 1); ps, o, sch = adam(d.parameters(), 5e-4, n)                                                   # the same random numbers for every source, so wm and wmf see the same batches
         for g in o.param_groups: g["weight_decay"] = .03
         def ask(z, p, y, keep, i=None):
@@ -153,7 +158,7 @@ def direct():
 def head():
     Z, ZV = T(codes_of("train", "wm", tag)), T(codes_of("practice", "wm", tag)[:, :NV]); fc = Forecaster(seed, len(Y)); every = torch.arange(len(Y), device=dev); best = {k: Best(f"{RUN}/head_{k}_{tag}.pt") for k in READERS}
     def feats(z, p, keep, i=None): x = torch.cat([fc.new(z, p, keep) if i is None else fc.unseen(i, z, p, keep), p[:, K:]], -1); return dict(ahead=x, all=torch.cat([x, z[:, K:, 0]], -1))
-    for n in lengths("head"):
+    for n in lengths("head", *best.values()):
         again(n); H = {k: reader(d).to(dev) for k, d in READERS.items()}; O = {k: adam(h.parameters(), 1e-3, n) for k, h in H.items()}
         for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
         for it in range(1, n + 1):
