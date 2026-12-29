@@ -25,7 +25,7 @@ class Coded(nn.Module):
     def forward(s, x, e): return s.f(torch.cat([x, e], -1))[..., 0]
 
 
-LEN = dict(site=2500, site_aim=2500, site_dials=2500, site_z=2500)                          # numbers of training steps, picked on the practice sites
+LEN = dict(site=2500, site_aim=2500, site_dials=2500, site_z=1200)                          # numbers of training steps, picked on the practice sites from 600, 1200, 2500 and 5000
 def bayes(X, XQ, name, true=None, prior=None, fits=3, pull=.01):
     """X: training sites x attempts x numbers. XQ(n, r) -> measurements of the split. Averages the odds over the site codes that fit the local labels."""
     m, s = X.reshape(-1, X.shape[-1]).mean(0), X.reshape(-1, X.shape[-1]).std(0) + 1e-6; Xt = T((X - m) / s).flatten(0, 1); site = torch.arange(ST).repeat_interleave(X.shape[1]); yt = T(np.tile(Yt, (1, X.shape[1] // NT))).flatten(); acc = {}; steps = int(os.environ.get("BAYES", LEN[name.split("_s")[0] if name.startswith("site_z") else name]))

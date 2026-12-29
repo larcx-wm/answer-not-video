@@ -143,3 +143,4 @@ Marks 1 and 2 are worked out again on each set.
   - **The strongest rival may be partly the world model** (rival 3 with its site memory). One reviewer wanted it out of mark 1. It stays, because taking out the best rival after a look at the practice sites would weaken the test. The results also give the gain against rivals that answer without any part of the world model.
   - Mark 2 did not say that the gap per site is judged by its upper limit, as the code does. Mark 7 is measured separately.
   - "Fails" did not say whether the world model lost, tied or was too close to call. The rule is the same, but the results must now say which.
+  - The Bayes-rule networks had one length that nobody had checked. Of 600, 1,200, 2,500 and 5,000 steps, 2,500 is best on practice sites for the three on exact measurements and stays. For the one on the world model's code it is 1,200 (0.177 against 0.179).
