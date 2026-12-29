@@ -9,7 +9,7 @@ auto_plan   sees only the plan
 auto_own    has an eye of its own, trained on the same guessed labels (train.py autoeye, then "auto.py <split> own" collects it)
 auto_mem    like auto, but also gets the world model's site code, so the only thing it lacks is the forecast
 auto_ahead  like auto_mem, and also gets the forecast. This one counts as a world model: the same trick with the forecast on top
-Each is the average of three networks from different random starts, because the forecast is an average of three as well. auto_own is a single one.
+Each is the average of three networks from different random starts, because the forecast is an average of three as well.
 Names ending in B answer the second question (dropped, or tilted more than 20 degrees). Settings are chosen on the practice sites and kept in choices_auto_s<seed>.json."""
 import os, sys, json, time, numpy as np, torch
 from nets import *
@@ -29,10 +29,10 @@ end_train = lambda b: ending("train", b).reshape(ZT.shape[0] * ZT.shape[1], -1)
 
 
 if sys.argv[3:] == ["own"]:                                                               # collect the version with an eye of its own
-    A = np.load(f"{RUN}/autoeye_{q}.npz"); od = A["odds"]; cf = f"{HERE}/choices_auto_own.json"; mask = lambda j: ~np.isin(np.arange(NA)[None] + 1000 * np.arange(S)[:, None], j + 1000 * np.arange(S)[:, None])
+    A = [np.load(f"{RUN}/autoeye_{q}_s{s}.npz") for s in ([9] if seed == 9 else (0, 1, 2))]; od = sum(a["odds"] for a in A) / len(A); cf = f"{HERE}/choices_auto_own.json"; mask = lambda j: ~np.isin(np.arange(NA)[None] + 1000 * np.arange(S)[:, None], j + 1000 * np.arange(S)[:, None])
     if q == "practice":                                                                      # when to stop: judged on labelled practice attempts that were not among the local ones
         def late(h, u, c, n, r): j = pick(S, n, r); p = platt(od[h][np.arange(S)[:, None], j, u, c].astype(float), Y[u][np.arange(S)[:, None], j], od[h, :, :NA, u, c].astype(float), .3, .6); return ((p - Y[u][:, :NA]) ** 2)[mask(j)].mean()
-        sc = [np.mean([late(h, u, c, n, r) for u in (0, 1) for c, (n, r) in enumerate(NS) if n < 250]) for h in range(len(od))]; json.dump(dict(stop=int(np.argmin(sc)), tried=[float(x) for x in sc]), open(cf, "w"), indent=1); log("own eye, by moment", dict(zip(A["at"].tolist(), np.round(sc, 4))))
+        sc = [np.mean([late(h, u, c, n, r) for u in (0, 1) for c, (n, r) in enumerate(NS) if n < 250]) for h in range(len(od))]; json.dump(dict(stop=int(np.argmin(sc)), tried=[float(x) for x in sc]), open(cf, "w"), indent=1); log("own eye, by moment", dict(zip(A[0]["at"].tolist(), np.round(sc, 4).tolist())))
     v = od[json.load(open(cf))["stop"]]; np.savez(f"{RUN}/auto_own_{q}.npz", **{f"auto_own{'B' * u}|{n}|{r}|{part}": v[:, :, u, c][rows, a] for u in (0, 1) for c, (n, r) in enumerate(NS) for part, a in (("q", np.tile(np.arange(NA, N), (S, 1))), ("l", pick(S, n, r)))}); log("saved"); sys.exit()
 
 

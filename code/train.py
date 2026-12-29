@@ -8,12 +8,12 @@ memory   the site memory and the forecast that uses it, on the fixed codes, no l
 direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's code), both, hand (exact measurements), or
          wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast. ownf: exactly the same as own, with that forecast.
 head     turns the forecast into odds with the other sites' labels. The world model stays fixed.
-autoeye  the rival "label the logs yourself" with an eye of its own. The seed is not used; source = the split
+autoeye  the rival "label the logs yourself" with an eye of its own, on the labels that start 0 of auto.py made. source = the split
 
 wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the average of all three is used.
 Every network after the eyes is trained with each number of steps in LENGTHS, the same list for the world model's side and its rivals, and the version that does best on
 the practice sites is kept. If that is the longest, one twice as long is tried too. MORE=1 tries only that one, on top of a finished memory stage. LAB=n uses the labels of only n of the other sites in the direct stage. STEPS=n replaces the list (for quick tests)."""
-import os, sys, time, numpy as np, torch, torch.nn.functional as F
+import os, sys, json, time, numpy as np, torch, torch.nn.functional as F
 from nets import *
 
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video"))
@@ -195,14 +195,14 @@ def codes(src):
 def autoeye(n):
     """Picture before the grab + plan -> failed or not, for the labels that auto.py guessed from local attempts. One output per scored site, question and pick."""
     G = np.load(f"{RUN}/auto_labels_{src}.npy", mmap_mode="r"); G = G.reshape(len(G), -1); I = pictures("train").reshape(-1, 3, 64, 64, 3); p = P.flatten(0, 1); D = np.load(f"{RUN}/{src}.npz"); Q, PQ = pictures(src), plan_in(T(D["plan"])); e, f = Eye().to(dev), Trunk(DZ, G.shape[1], 0).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev)
-    keep = []; at = [n * k // 7 for k in range(1, 8)]
-    for it in range(1, n + 1):
+    keep = []; at = [n * k // 7 for k in range(1, 8)]; cf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "choices_auto_own.json"); last = n if src == "practice" else at[json.load(open(cf))["stop"]]      # new sites: only up to the moment chosen on the practice sites
+    for it in range(1, last + 1):
         i = np.random.randint(len(I), size=2 * B); z = e(coloured(shifted(grab(I, i, 0)))); step(bce(f(z, p[i], none(2 * B)), T(G[np.sort(i)])[torch.from_numpy(np.argsort(np.argsort(i))).to(dev)]), ps, o, sch)
         if it in at:
             e.eval(); f.eval()
             with torch.no_grad(): keep.append(np.stack([f(e(torch.from_numpy(np.array(Q[s, :, 0])).to(dev)), PQ[s], none(PQ.shape[1])).view(PQ.shape[1], 2, -1, len(Q))[..., s].cpu().numpy() for s in range(len(Q))]))
             e.train(); f.train(); log(it, "of", n)
-    np.savez(f"{RUN}/autoeye_{src}.npz", at=np.array(at), odds=np.stack(keep).astype(np.float32))                                 # moments x sites x attempts x questions x picks
+    np.savez(f"{RUN}/autoeye_{src}_{tag}.npz", at=np.array(at), odds=np.stack(keep).astype(np.float32))                                 # moments x sites x attempts x questions x picks
 
 
 def half_of(h): a = in_a(seed, len(Y)); return a if h == "a" else ~a
