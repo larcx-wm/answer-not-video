@@ -16,7 +16,7 @@ import local; torch.set_default_dtype(torch.float32)
 from local import squash
 from look import NS, NA, pick
 from train import Forecaster, K, W
-RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")); HERE = os.path.dirname(os.path.abspath(__file__)); STEPS = int(os.environ.get("STEPS", 2400))
+RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video")); HERE = os.path.dirname(os.path.abspath(__file__)); LENGTHS = [int(os.environ["STEPS"])] if "STEPS" in os.environ else [300, 600, 1200]      # numbers of training steps to try; if the longest does best, one twice as long as well
 q, seed = sys.argv[1], int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[auto {q} {tag}] {time.time() - t0:5.0f}s", *a, flush=True); torch.manual_seed(7000 + seed); rng = np.random.default_rng(7000 + seed); cf = f"{HERE}/choices_auto_{tag}.json"
 D, TR = np.load(f"{RUN}/{q}.npz"), np.load(f"{RUN}/train.npz"); base = float(TR["fail"].mean()); Y = np.stack([D["fail"], D["fail"] | (D["tilt"] > 20)]).astype(float); S, N = D["plan"].shape[:2]; rows = np.arange(S)[:, None]
 Z, ZT, L = np.load(f"{RUN}/z_{q}_{tag}.npy"), np.load(f"{RUN}/z_train_{tag}.npy"), np.load(f"{RUN}/look_{q}_{tag}.npz"); ZV, ZT = ZT, ZT[0]; some = rng.permutation(ZT.shape[0] * ZT.shape[1])[:8000]
@@ -63,10 +63,8 @@ log("labelled", G.shape)
 if seed in (0, 9): np.save(f"{RUN}/auto_labels_{q}.npy", G.astype(np.float16))
 
 T = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32); P, z = plan_in(T(TR["plan"])), T(ZV); G = torch.from_numpy(G.reshape(*ZT.shape[:2], -1)); fc = Forecaster(seed, len(P)); w = fc.full; am, sd = T(ZT[..., 1:, :].mean((0, 1))).flatten(), T(ZT[..., 1:, :].std((0, 1))).flatten() + 1e-3
-F2 = dict(auto=Trunk(DW, G.shape[-1], 0), auto_plan=Trunk(DW, G.shape[-1], 0), auto_mem=Trunk(DW, G.shape[-1], DC), auto_ahead=Trunk(3 * DW, G.shape[-1], DC)); NOSITE = ("auto", "auto_plan")
+SIZE = dict(auto=(DW, 0), auto_plan=(DW, 0), auto_mem=(DW, DC), auto_ahead=(3 * DW, DC)); NOSITE = ("auto", "auto_plan"); PQ, ZQ = plan_in(T(D["plan"])), T(Z[:, :, 0]); best = {}
 def see(k, z, a): return z * 0 if k == "auto_plan" else torch.cat([z, (a - am) / sd], -1) if k == "auto_ahead" else z
-O = {k: adam(f.parameters(), 1e-3, STEPS) for k, f in F2.items()}; PQ, ZQ = plan_in(T(D["plan"])), T(Z[:, :, 0]); every = max(1, min(200, STEPS // 4)); marks = [*range(every, STEPS + 1, every)]; out = {}
-for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
 
 
 def answers(k, f):
@@ -84,15 +82,30 @@ def answers(k, f):
     return o
 
 
-for it in range(1, STEPS + 1):
-    v = torch.randint(len(z), (W,))[:, None]; i = torch.randint(len(P), (W,))[:, None]; j = torch.rand(W, P.shape[1]).argsort(1); a, p, g = z[v, i, j], P[i, j], G[i, j[:, K:]]; keep = torch.arange(K)[None] < torch.exp(torch.rand(W, 1) * np.log(K + 1))
-    with torch.no_grad(), torch.autocast("cpu", torch.bfloat16): site = w.read(torch.cat([a[:, :K].flatten(2), p[:, :K]], -1), keep)[:, None].expand(-1, a.shape[1] - K, -1)
-    ah = fc.unseen(i[:, 0], a, p, keep)
-    for k, f in F2.items(): step(F.binary_cross_entropy_with_logits(f(see(k, a[:, K:, 0], ah), p[:, K:], site[..., :0] if k in NOSITE else site), g), *O[k])
-    if it in marks:
-        for k, f in F2.items(): out[k, marks.index(it)] = answers(k, f)
-        log(it, {k: round(float(np.mean([v for x, v in out[k, marks.index(it)].items() if x.startswith("stop|A")])), 4) for k in F2} if q == "practice" else "")
+def train(n, use, until=0):
+    """Trains the networks in `use` for n steps on the same batches. On the practice sites the best moment is kept, elsewhere the answers at the moment chosen there."""
+    torch.manual_seed(7000 + seed + n); F2 = {k: Trunk(d, G.shape[-1], c) for k, (d, c) in SIZE.items()}; O = {k: adam(f.parameters(), 1e-3, n) for k, f in F2.items()}
+    for _, o, _ in O.values(): o.param_groups[0]["weight_decay"] = .03
+    for it in range(1, (until or n) + 1):
+        v = torch.randint(len(z), (W,))[:, None]; i = torch.randint(len(P), (W,))[:, None]; j = torch.rand(W, P.shape[1]).argsort(1); a, p, g = z[v, i, j], P[i, j], G[i, j[:, K:]]; keep = torch.arange(K)[None] < torch.exp(torch.rand(W, 1) * np.log(K + 1))
+        with torch.no_grad(), torch.autocast("cpu", torch.bfloat16): site = w.read(torch.cat([a[:, :K].flatten(2), p[:, :K]], -1), keep)[:, None].expand(-1, a.shape[1] - K, -1)
+        ah = fc.unseen(i[:, 0], a, p, keep)
+        for k in use: step(F.binary_cross_entropy_with_logits(F2[k](see(k, a[:, K:, 0], ah), p[:, K:], site[..., :0] if k in NOSITE else site), g), *O[k])
+        if q != "practice":
+            for k in use:
+                if [n, it] == C[f"stop|{k}"]: best[k] = (0, [n, it], answers(k, F2[k]))
+        elif it % max(1, n // 6) == 0 or it == n:
+            for k in use:
+                o = answers(k, F2[k]); v = float(np.mean([x for m, x in o.items() if m.startswith("stop|")]))
+                if v < best.get(k, (9,))[0]: best[k] = (v, [n, it], o)
+            if it % (n // 2 or 1) == 0: log(it, "of", n, "best so far, both questions together", {k: (round(b[0], 4), b[1]) for k, b in best.items()})
+
+
 if q == "practice":
-    for k in F2: C[f"stop|{k}"] = int(np.argmin([np.mean([v for x, v in out[k, h].items() if x.startswith("stop|")]) for h in range(len(marks))]))
-    json.dump(C, open(cf, "w"), indent=1); log({k: v for k, v in C.items() if k.startswith("stop")})
-np.savez(f"{RUN}/auto_{q}_{tag}.npz", **{k: v for m in F2 for k, v in out[m, C[f"stop|{m}"]].items() if not k.startswith("stop")}); log("saved")
+    for n in LENGTHS: train(n, list(SIZE))
+    more = [k for k, b in best.items() if b[1][0] == LENGTHS[-1]]
+    if more and len(LENGTHS) > 1: train(2 * LENGTHS[-1], more)
+    C |= {f"stop|{k}": b[1] for k, b in best.items()}; json.dump(C, open(cf, "w"), indent=1); log({k: v for k, v in C.items() if k.startswith("stop")})
+else:
+    for n in sorted({C[f"stop|{k}"][0] for k in SIZE}): use = [k for k in SIZE if C[f"stop|{k}"][0] == n]; train(n, use, max(C[f"stop|{k}"][1] for k in use)); log(n, "steps", use)
+np.savez(f"{RUN}/auto_{q}_{tag}.npz", **{k: v for b in best.values() for k, v in b[2].items() if not k.startswith("stop")}); log("saved")
