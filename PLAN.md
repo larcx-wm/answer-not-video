@@ -206,3 +206,6 @@ Frozen 2b: 2026-12-30 13:18 UTC
   - Two numbers were wrong. How far off the world model's code places the object was a miss per direction, not a distance. The gain from the site memory was rounded twice.
   - The charts say when the best rival is partly the world model. The test script now checks the lock before it makes any sealed site.
 - 30 December 2026, 13:18 UTC: round 2b is frozen as it stood, with the settings picked on FrodoBots (`code/choices_real.json`). The test sites of round 1 were being made at that moment and nothing on them had been scored.
+- 30 December 2026, 17:12 UTC, after round 1 was scored and before any site of round 2 was. No rule, choice, model or mark changed.
+  - One label in a chart is fixed. It called every loss "worse", but this plan keeps that word for losses of at least 0.005. A smaller loss now reads "slightly worse", as in the opening sentences.
+  - `code/afterwards.py` is new. It works out how many failures are caught when a person takes over the riskiest fifth of the grabs, and how far the stated odds are off on an average grab. Both were thought of after the scoring, only to put the result in plain words. They decide nothing, and the results say so.
