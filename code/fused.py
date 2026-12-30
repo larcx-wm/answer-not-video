@@ -60,7 +60,7 @@ def train(n, moments):
 
 if what == "table": table(int(run)); log("saved")
 elif run != "collect":
-    if what == "practice": n = int(sys.argv[3]); top = int(os.environ.get("UNTIL", min(n, 8000))); train(n, list(range(max(1, n // 14), top + 1, max(1, n // 14))) if n < 7000 else list(range(1000, top + 1, 1000)))
+    if what == "practice": n = int(sys.argv[3]); top = int(os.environ.get("UNTIL", min(n, 8000))); train(n, list(range(max(1, n // 7), top + 1, max(1, n // 7))))
     else:
         C = json.load(open(cf))
         for n in sorted({C[k][0] for k in KINDS}): train(n, sorted({C[k][1] for k in KINDS if C[k][0] == n}))
@@ -69,8 +69,8 @@ else:
     if what == "practice":
         X = lengths(sorted(int(f.split("_")[-1][:-4]) for f in os.listdir(RUN) if f.startswith(f"fused_{what}_{runs[0]}_"))); D = np.load(f"{RUN}/{what}.npz"); Y = np.stack([D["fail"], D["fail"] | (D["tilt"] > 20)]).astype(float); S = Y.shape[1]; rows = np.arange(S)[:, None]; C = {}
         def late(n, i, k, s, u, m, q): j = pick(S, m, q); key = f"{i}|{s}|{k}{'B' * u}|{m}|{q}|"; rest = np.stack([np.setdiff1d(np.arange(NA), a) for a in j]); return ((platt(mean(n, key + "l").astype(float), Y[u][rows, j], mean(n, key + "rest").astype(float), .3, .6) - Y[u][rows, rest]) ** 2).mean()   # judged as auto.py does: on labelled practice attempts that were not among the local ones, after the two-number correction
-        for k in KINDS:                                                                   # at 14,000 steps only the moments that auto_own had too: every 2,000
-            tried = {(n, int(i)): float(np.mean([late(n, i, k, s, u, m, q) for s in STARTS for u in (0, 1) for m, q in NS if m < NA])) for n in X for i in X[n][runs[0]]["at"] if n < 14000 or i % (n // 7) == 0}; C[k] = min(tried, key=tried.get); C[f"tried|{k}"] = [[*a, v] for a, v in tried.items()]; log(k, "stop at", C[k], {a: round(v, 4) for a, v in tried.items()})
+        for k in KINDS:                                                                   # only the moments that auto_own had too: seven per length
+            tried = {(n, int(i)): float(np.mean([late(n, i, k, s, u, m, q) for s in STARTS for u in (0, 1) for m, q in NS if m < NA])) for n in X for i in X[n][runs[0]]["at"] if i % (n // 7) == 0}; C[k] = min(tried, key=tried.get); C[f"tried|{k}"] = [[*a, v] for a, v in tried.items()]; log(k, "stop at", C[k], {a: round(v, 4) for a, v in tried.items()})
         json.dump(C, open(cf, "w"), indent=1)
     else: C = json.load(open(cf)); X = lengths(sorted({C[k][0] for k in KINDS}))
     for s in STARTS: np.savez(f"{RUN}/auto_fused_{what}_s{s}.npz", **{f"{k}{'B' * u}|{m}|{q}|{part}": mean(C[k][0], f"{C[k][1]}|{s}|{k}{'B' * u}|{m}|{q}|{part}") for k in KINDS for u in (0, 1) for m, q in NS for part in "ql"})

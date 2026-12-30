@@ -30,7 +30,7 @@ else:
     for n in own:
         for s in (0, 1, 2): job(f"autoeye_{what}_{s}{n}", f"train.py autoeye {s} {what} {n[1:]}", f"auto_{what}_0")
     job(f"auto_own_{what}", f"auto.py {what} 0 own", *[f"autoeye_{what}_{s}{n}" for s in (0, 1, 2) for n in own])
-    fused = ["_14000", "_7000"] if not new else [""]                                       # the pair with the same eye, with and without the forecast: the two lengths that did best for that rival
+    fused = ["_14000", "_7000", "_3500"] if not new else [""]                              # the pair with the same eye, with and without the forecast: the two lengths that did best for that rival, and 3,500 because one of the pair did best with 7,000
     for n in fused:
         for r in (0, 1, 2): job(f"fused_{what}_{r}{n}", f"fused.py {what} {r} {n[1:]}", f"auto_{what}_0", *[f"look_{what}_{s}" for s in (0, 1, 2)])
     job(f"auto_fused_{what}", f"fused.py {what} collect", *[f"fused_{what}_{r}{n}" for r in (0, 1, 2) for n in fused])
