@@ -40,11 +40,14 @@ def three(who, name, N=60):
         if ahead: x = torch.cat([x, (fc.unseen(i[:, 0], a, p, keep) - am) / sd], -1)
         for f, o in zip(nets, O): step(F.binary_cross_entropy_with_logits(f(x * 0 if name == "auto_plan" else x, p[:, K:], site)[..., 0], g), *o)
     clock[f"{who}: train three networks ({name}, {stop:.0f} steps, timed on {N})"] = round((time.time() - t) * stop / N, 1)
-def own_eye(N=20):
-    """The version of rival 3 with an eye of its own: three eyes and networks trained on the guessed labels, for the length and the moment chosen on the practice sites. Timed on N steps."""
-    n, stop = json.load(open(f"{HERE}/choices_auto_own.json"))["stop"]; I = pictures("train").reshape(-1, 3, 64, 64, 3); p, g = PT.flatten(0, 1), G.flatten(); e, f = Eye().train(), Trunk(DZ, 1, 0); ps, o, sch = adam([*e.parameters(), *f.parameters()], 1e-3, n); none = torch.zeros(2 * B, 0); i = np.random.randint(len(I), size=2 * B); grab(I, i, 0); t = time.time()
-    for it in range(N): i = np.random.randint(len(I), size=2 * B); step(F.binary_cross_entropy_with_logits(f(e(coloured(shifted(grab(I, i, 0)))), p[i], none)[..., 0], g[i]), ps, o, sch)
-    clock[f"rival 3: train three eyes with their networks ({stop} steps, one timed on {N})"] = round((time.time() - t) * 3 * stop / N, 1)
-rival, world = ch["pick|A|rival|50"], ch["pick|A|world|50"]; assert rival in ("auto", "auto_plan", "auto_mem", "auto_own"); own_eye() if rival == "auto_own" else three("rival 3", rival)
-if world == "auto_ahead": three("world model as extra input of rival 3", world)
+def own_eye(who, name, N=20):
+    """The versions with an eye of their own: three eyes and networks trained on the guessed labels, for the length and the moment chosen on the practice sites. Timed on N steps. What the world model says about the other sites' recordings (table_s0.npy) is taken as given."""
+    n, stop = json.load(open(f"{HERE}/choices_auto_own.json"))["stop"] if name == "auto_own" else json.load(open(f"{HERE}/choices_auto_fused.json"))[name]; ahead, more = name == "auto_ownahead", name != "auto_own"; tab = np.load(f"{RUN}/table_s0.npy", mmap_mode="r") if more else None; I = pictures("train").reshape(-1, 3, 64, 64, 3); p, g = PT.flatten(0, 1), G.flatten(); e, f = Eye().train(), Trunk(DZ + 2 * DW * ahead, 1, DC * more); ps, o, sch = adam([*e.parameters(), *f.parameters()], 1e-3, n); none = torch.zeros(2 * B, 0); A = PT.shape[1]; i = np.random.randint(len(I), size=2 * B); grab(I, i, 0); t = time.time()
+    for it in range(N):
+        i = np.random.randint(len(I), size=2 * B); z = e(coloured(shifted(grab(I, i, 0)))); x = T(tab[it % len(tab)][i // A, i % A]) if more else none
+        step(F.binary_cross_entropy_with_logits(f(torch.cat([z, x[:, :2 * DW]], -1) if ahead else z, p[i], x[:, 2 * DW:] if more else none)[..., 0], g[i]), ps, o, sch)
+    clock[f"{who}: train three eyes with their networks ({name}, {stop} steps, one timed on {N})"] = round((time.time() - t) * 3 * stop / N, 1)
+rival, world = ch["pick|A|rival|50"], ch["pick|A|world|50"]; OWN = ("auto_own", "auto_ownmem", "auto_ownahead"); assert rival in ("auto", "auto_plan", "auto_mem", *OWN[:2]) and (not world.startswith("auto") or world in ("auto_ahead", OWN[2]))
+for who, name in (("rival 3", rival), ("world model as extra input of rival 3", world)):
+    if name.startswith("auto"): (own_eye if name in OWN else three)(who, name)
 print(json.dumps(clock, indent=1)); os.makedirs(f"{HERE}/../results", exist_ok=True); json.dump(clock, open(f"{HERE}/../results/cost.json", "w"), indent=1)

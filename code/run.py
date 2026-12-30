@@ -16,7 +16,7 @@ if what == "train":
         for q in ("train", "practice"): job(f"z_{q}_{s}", f"train.py codes {s} z_{q}", f"eye_{s}", *dino); job(f"x_{q}_{s}", f"train.py codes {s} x_{q}", f"pixels_{s}")
         z, x, m = [f"z_train_{s}", f"z_practice_{s}"], [f"x_train_{s}", f"x_practice_{s}"], [f"memory_{s}{h}" for h in ("", "a", "b")]
         for h in ("", "a", "b"): job(f"memory_{s}{h}", f"train.py memory {s} {h}", *z)
-        job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand"); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"ownf_{s}", f"train.py direct {s} ownf", *x, *m); job(f"both_{s}", f"train.py direct {s} both", *x, *z)
+        job(f"table_{s}", f"fused.py table {s}", *m); job(f"wm_{s}", f"train.py direct {s} wm", *z); job(f"wmf_{s}", f"train.py direct {s} wmf", *m); job(f"head_{s}", f"train.py head {s}", *m); job(f"hand_{s}", f"train.py direct {s} hand"); job(f"own_{s}", f"train.py direct {s} own", *x); job(f"ownf_{s}", f"train.py direct {s} ownf", *x, *m); job(f"both_{s}", f"train.py direct {s} both", *x, *z)
     job("dino_train", "dino.py train"); job("dino_practice", "dino.py practice")
 else:
     new = what != "practice"                               # the practice codes were already made in the training step
@@ -30,6 +30,10 @@ else:
     for n in own:
         for s in (0, 1, 2): job(f"autoeye_{what}_{s}{n}", f"train.py autoeye {s} {what} {n[1:]}", f"auto_{what}_0")
     job(f"auto_own_{what}", f"auto.py {what} 0 own", *[f"autoeye_{what}_{s}{n}" for s in (0, 1, 2) for n in own])
+    fused = ["_14000", "_7000"] if not new else [""]                                       # the pair with the same eye, with and without the forecast: the two lengths that did best for that rival
+    for n in fused:
+        for r in (0, 1, 2): job(f"fused_{what}_{r}{n}", f"fused.py {what} {r} {n[1:]}", f"auto_{what}_0", *[f"look_{what}_{s}" for s in (0, 1, 2)])
+    job(f"auto_fused_{what}", f"fused.py {what} collect", *[f"fused_{what}_{r}{n}" for r in (0, 1, 2) for n in fused])
     job(f"engineer_{what}", f"engineer.py {what}", *([f"z_{what}_{s}" for s in (0, 1, 2)] if new else []))
 done = lambda n: os.path.exists(f"{LOG}/{n}.done"); going = {}; bad = set(); elsewhere = [e for e in os.environ.get("ELSEWHERE", "").split(",") if e]      # ELSEWHERE: jobs already started by hand; they count as busy until their .done file appears
 while True:

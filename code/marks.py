@@ -30,6 +30,7 @@ class Marks:
 
 
 TWIN = dict(direct_wmf="direct_wm", direct_ownf="direct_own")                                 # the same network without the forecast
+TRICK = dict(auto_ahead="auto_mem", auto_ownahead="auto_ownmem")                              # "label the logs yourself" with the forecast, and the same without it
 def worst(*states): return "pass" if all(x == "pass" for x in states) else "no useful gain" if "no useful gain" in states else "unclear"
 def all_marks(path):
     M = Marks(path); w = lambda g, n, u="A": M.ch[f"pick|{u}|{g}|{n}"]; r = {}
@@ -45,8 +46,9 @@ def all_marks(path):
     r["not a mark: the forecast on top of an otherwise identical network"] = [M.beats(a, b, n) for a, b in TWIN.items() for n in (50, 100, 250)]
     r["not a mark: the direct network's eye against the world model's code"] = [M.beats("direct_own", "direct_wm", n) for n in (50, 100, 250)]
     r["not a mark: engineer with the logs"] = [M.beats(w("world", n), w("engineer", n), n) for n in (50, 100, 250)] + [M.beats(w("reader", n), w("engineer", n), n) for n in (50, 100, 250)]
-    r["not a mark: the same trick with and without the forecast"] = [M.beats("auto_ahead", "auto_mem", n) for n in (50, 100, 250)]
+    r["not a mark: the same trick with and without the forecast"] = [M.beats(a, b, n) for a, b in TRICK.items() for n in (50, 100, 250)]
     r["not a mark: exact measurements"] = [M.beats(w("world", n), "hand", n) for n in (100, 250)]
+    r["not a mark: the best rival against the methods of mark 4"] = [M.beats(w("rival", 50), b, 50) for b in ("hand", "rate") if b != w("rival", 50)]
     r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats("ahead", "ahead_nomem", 50)]
     r["not a mark: honesty of others"] = [M.honest(m, 50) for m in dict.fromkeys([w("rival", 50), w("direct", 50), w("fused", 50), "hand", w("engineer", 50), "rate"])]
     return M, r
@@ -60,7 +62,7 @@ def verdict(r, physics, looks, honest_physics, honest_looks, real):
     return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == honest_physics == honest_looks == "pass" and real != "disagrees" else "mixed"
 
 
-PARTLY = dict(auto_mem=" That rival uses the world model's code of the picture and its site memory. It lacks only the forecast.", auto=" That rival uses the world model's code of the picture.", now=" That rival uses the world model's code of the picture.")
+PARTLY = dict(auto_mem=" That rival uses the world model's code of the picture and its site memory.", auto_ownmem=" That rival uses the world model's site memory, with an eye of its own.", auto=" That rival uses the world model's code of the picture.", now=" That rival uses the world model's code of the picture.")
 SAYS = {"pass": "better by enough", "unclear": "not shown to be better by enough", "no useful gain": "no useful gain"}
 def word(x): return ("worse" if x["gain"] <= -MARGIN else "slightly worse, by less than counts") if x["worse"] else "about equal" if x["low"] > -MARGIN and x["high"] < MARGIN else SAYS[x["state"]]
 def told(what, x): return f"{what}: {word(x)} ({x['a']} against {x['b']}, {x['n']} attempts: {x['gain']:+.4f} [{x['low']:+.4f}, {x['high']:+.4f}])."
@@ -74,8 +76,8 @@ def final(round1, physics, looks, real):
     if state(r["2 honest"]) != "pass": why.append("mark 2 was missed")
     if state(r["lead at 250"]) == "no useful gain": why.append(f"at 250 attempts: {word(at('lead at 250', 250))}")
     if ph == lo == "no useful gain": why.append("no useful gain on either set of sites outside the training range")
-    say = [told("Against the best rival with only local labels", at("1 useful")) + PARTLY.get(at("1 useful")["b"], "") + (" The world model's best version is that same method with the forecast as an extra input, so this is the gain of the forecast alone." if (at("1 useful")["a"], at("1 useful")["b"]) == ("auto_ahead", "auto_mem") else ""), told("Against small classifiers on the local attempts only", at("not a mark: small classifiers only")), told("Against rivals that answer without any part of the world model", at("not a mark: rivals that answer without any part of the world model")),
-           *([] if at("1 useful")["a"] == "auto_ahead" and at("1 useful")["b"] == "auto_mem" else [told("'Label the logs yourself' with the forecast against the same without it", at("not a mark: the same trick with and without the forecast"))]), *(told(f"With everyone's labels, the forecast added to an otherwise identical network on {on}", next(x for x in r["not a mark: the forecast on top of an otherwise identical network"] if x["a"] == a and x["n"] == 50)) for a, on in (("direct_ownf", "its own eye"), ("direct_wmf", "the world model's code"))),
+    say = [told("Against the best rival with only local labels", at("1 useful")) + PARTLY.get(at("1 useful")["b"], "") + (" The world model's best version is that same method with the forecast as an extra input, so this is the gain of the forecast, with each version stopped at its own best moment." if TRICK.get(at("1 useful")["a"]) == at("1 useful")["b"] else ""), told("Against small classifiers on the local attempts only", at("not a mark: small classifiers only")), told("Against rivals that answer without any part of the world model", at("not a mark: rivals that answer without any part of the world model")),
+           *([] if TRICK.get(at("1 useful")["a"]) == at("1 useful")["b"] else [told("'Label the logs yourself' with the forecast against the same without it", next(x for x in r["not a mark: the same trick with and without the forecast"] if x["n"] == 50 and x["a"] == (at("1 useful")["a"] if at("1 useful")["a"] in TRICK else "auto_ahead")))]), *(told(f"With everyone's labels, the forecast added to an otherwise identical network on {on}", next(x for x in r["not a mark: the forecast on top of an otherwise identical network"] if x["a"] == a and x["n"] == 50)) for a, on in (("direct_ownf", "its own eye"), ("direct_wmf", "the world model's code"))),
            "The odds of the world model were " + ", ".join(f"{'honest' if x == 'pass' else 'not honest enough'} {where}" for x, where in ((state(r["2 honest"]), "on new sites like the training sites"), (hp, "with physics outside the training range"), (hl, "with looks outside it"))) + " (mark 2). The same test on new sites like the training sites was also passed by: " + (", ".join(x["m"] for x in r["not a mark: honesty of others"] if x["state"] == "pass") or "no other method") + "."]
     if state(r["5 the forecast helps"]) != "pass": say.append("An ordinary network with the same logs was not shown to be worse.")
     if any(x["worse"] for x in r["not a mark: engineer with the logs"] if x["n"] == 50): say.append("An engineer with the logs was better.")

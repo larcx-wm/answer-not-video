@@ -15,10 +15,10 @@ def brier(p, o): return ((p - o) ** 2 + o * (1 - o)).mean(1)
 
 GRID = [(amp, ls) for amp in (.5, 1, 2, 4) for ls in (None, .7, 1.5, 3)]; KS = (3, 6, 12, 24, 48, None); PLATT = [(0, 0), (.15, .3), (.3, .6), (.5, 1.), (1, 2)]; PULL = (0, 2, 5, 10, 20, 40, 1e6)
 FEW = dict(hand=[None], plan=[None], dino_crop=KS, dino_full=KS, now=KS, ahead=KS, ahead_end=KS, ahead_plan=KS, ahead_seen=KS, ahead_seen_end=KS, ahead_seen_dino=KS, ahead_nomem=KS)       # small classifiers on local labels
-BIG = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "direct_hand", "direct_wmf", "direct_ownf", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem", "auto", "auto_plan", "auto_own", "auto_mem", "auto_ahead", "trees", "trees_aim"]   # networks and trees, corrected with two numbers
+BIG = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "direct_hand", "direct_wmf", "direct_ownf", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem", "auto", "auto_plan", "auto_own", "auto_mem", "auto_ahead", "auto_ownmem", "auto_ownahead", "trees", "trees_aim"]   # networks and trees, corrected with two numbers
 READY = ["site", "site_aim", "site_dials", "site_z"]                                                                                                    # already use the local labels themselves
 ONE = ("hand", "plan", "auto_own", "dino_crop", "dino_full", "trees", "trees_aim", "site", "site_aim", "site_dials", "rate")                                                  # do not depend on a world model
-WORLD = ["ahead", "ahead_end", "ahead_plan", "ahead_seen", "ahead_seen_end", "ahead_seen_dino", "auto_ahead"]; SMALL = ["rate", "plan", "now", "dino_full", "dino_crop"]; SELF = ["auto", "auto_plan", "auto_own", "auto_mem"]; DIRECT = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "site_z"]
+WORLD = ["ahead", "ahead_end", "ahead_plan", "ahead_seen", "ahead_seen_end", "ahead_seen_dino", "auto_ahead", "auto_ownahead"]; SMALL = ["rate", "plan", "now", "dino_full", "dino_crop"]; SELF = ["auto", "auto_plan", "auto_own", "auto_mem", "auto_ownmem"]; DIRECT = ["pixels", "direct_own", "direct_wm", "direct_both", "direct_own_nomem", "direct_wm_nomem", "direct_both_nomem", "site_z"]
 GROUPS = dict(A=dict(world=WORLD, small=SMALL, rival=SMALL + SELF, direct=DIRECT, fused=["direct_wmf", "direct_ownf"], plain=[m for m in SMALL if m != "now"] + ["auto_plan", "auto_own"], reader=["direct_wmf", "direct_ownf", "head_ahead", "head_all", "head_ahead_nomem", "head_all_nomem"], engineer=["direct_hand", "trees", "trees_aim", "site", "site_aim", "site_dials"]),
               B=dict(world=WORLD, small=SMALL, rival=SMALL + SELF + [m for m in DIRECT if m != "site_z"], self=SELF, direct=[m for m in DIRECT if m != "site_z"]))
 methods = lambda u: [m for m in [*FEW, *BIG, *READY] if u == "A" or m in [*WORLD, *SMALL, "hand", "ahead_nomem", *SELF, *DIRECT, "direct_wmf"] and m != "site_z"]
@@ -49,7 +49,7 @@ def logits(q, seed, m, n, r, D, u):
     """Stated log-odds before the two-number correction: (local attempts, scored grabs)."""
     j = pick(len(D["plan"]), n, r); i = np.arange(len(j))[:, None]
     if m.startswith("trees"): E = np.load(f"{RUN}/engineer_{q}.npz"); return E[f"{m}|{n}|{r}|l"], E[f"{m}|{n}|{r}|q"]
-    if m.startswith("auto"): A = np.load(f"{RUN}/auto_own_{q}.npz" if m == "auto_own" else f"{RUN}/auto_{q}_s{seed}.npz"); m += "B" * (u == "B"); return A[f"{m}|{n}|{r}|l"], A[f"{m}|{n}|{r}|q"]
+    if m.startswith("auto"): A = np.load(f"{RUN}/auto_own_{q}.npz" if m == "auto_own" else f"{RUN}/auto_{'fused_' * m.startswith('auto_own')}{q}_s{seed}.npz"); m += "B" * (u == "B"); return A[f"{m}|{n}|{r}|l"], A[f"{m}|{n}|{r}|q"]
     L = np.load(f"{RUN}/look_{q}_s{seed}.npz")
     if m == "pixels": return L["pixels"][i, j], L["pixels"][:, NA:]
     if m.endswith("_nomem"): a = L[m[:-6] + "|0"]; return a[i, j], a[:, NA:]
@@ -71,7 +71,7 @@ def settings(m): return [(k, a, l) for k in FEW[m] for a, l in GRID] if m in FEW
 def models():
     """The checksum of every trained model in $RUN, so that nobody can train them again after freezing without it showing. python -c "import score; open('models.sha256', 'w').write(score.models())" """
     return "".join(f"{hashlib.sha256(open(f'{RUN}/{f}', 'rb').read()).hexdigest()}  {f}\n" for f in sorted(os.listdir(RUN)) if f.endswith(".pt") or f == "dino_pca.npz")
-def guard(out, mark="Frozen", choices=("models.sha256", "choices.json", "choices_auto_own.json", *(f"choices_auto_s{k}.json" for k in (0, 1, 2)))):
+def guard(out, mark="Frozen", choices=("models.sha256", "choices.json", "choices_auto_own.json", "choices_auto_fused.json", *(f"choices_auto_s{k}.json" for k in (0, 1, 2)))):
     """Stops unless the plan is frozen and committed, the choices are the ones of that commit, and these sites were never opened before. Returns the commit."""
     def git(*a):
         r = subprocess.run(["git", "-C", HERE, *a], capture_output=True, text=True)
