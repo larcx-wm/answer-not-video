@@ -116,6 +116,8 @@ Marks 1 and 2 are worked out again on each set.
 - **How much there is to win** is measured with the real later pictures in place of the forecast. On FrodoBots they hardly help to tell success, which is why success doesn't decide. The least gain that counts is a quarter of what they gain on FrodoBots.
 - A t interval over the 7 sites, each weighted equally. "Agrees" if it is above zero and the average gain is large enough, "disagrees" if it is below zero, "no useful gain" if it stays below the least gain that counts, "too weak to say" otherwise. If it agrees but does not beat the table of policy averages, the results say so.
 
+Frozen 2b: 2026-12-30 13:18 UTC
+
 ## Limits known before the start
 
 - One grab lasts about a second. Forecasts might help more when attempts are longer.
@@ -203,3 +205,4 @@ Marks 1 and 2 are worked out again on each set.
   - The two versions of the pair that were kept come from different training runs, so they don't end with the same eye. The plan now says so.
   - Two numbers were wrong. How far off the world model's code places the object was a miss per direction, not a distance. The gain from the site memory was rounded twice.
   - The charts say when the best rival is partly the world model. The test script now checks the lock before it makes any sealed site.
+- 30 December 2026, 13:18 UTC: round 2b is frozen as it stood, with the settings picked on FrodoBots (`code/choices_real.json`). The test sites of round 1 were being made at that moment and nothing on them had been scored.
