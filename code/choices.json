@@ -1,0 +1,887 @@
+{
+ "A|hand|50": [
+  null,
+  4,
+  1.5
+ ],
+ "A|hand|100": [
+  null,
+  4,
+  1.5
+ ],
+ "A|hand|250": [
+  null,
+  4,
+  1.5
+ ],
+ "A|plan|50": [
+  null,
+  2,
+  3
+ ],
+ "A|plan|100": [
+  null,
+  2,
+  3
+ ],
+ "A|plan|250": [
+  null,
+  1,
+  1.5
+ ],
+ "A|dino_crop|50": [
+  3,
+  2,
+  3
+ ],
+ "A|dino_crop|100": [
+  6,
+  2,
+  3
+ ],
+ "A|dino_crop|250": [
+  24,
+  2,
+  1.5
+ ],
+ "A|dino_full|50": [
+  6,
+  2,
+  1.5
+ ],
+ "A|dino_full|100": [
+  6,
+  2,
+  1.5
+ ],
+ "A|dino_full|250": [
+  6,
+  2,
+  1.5
+ ],
+ "A|now|50": [
+  6,
+  1,
+  null
+ ],
+ "A|now|100": [
+  12,
+  2,
+  1.5
+ ],
+ "A|now|250": [
+  12,
+  2,
+  1.5
+ ],
+ "A|ahead|50": [
+  null,
+  2,
+  1.5
+ ],
+ "A|ahead|100": [
+  48,
+  4,
+  3
+ ],
+ "A|ahead|250": [
+  null,
+  2,
+  null
+ ],
+ "A|ahead_end|50": [
+  6,
+  1,
+  0.7
+ ],
+ "A|ahead_end|100": [
+  12,
+  4,
+  3
+ ],
+ "A|ahead_end|250": [
+  12,
+  4,
+  1.5
+ ],
+ "A|ahead_plan|50": [
+  24,
+  2,
+  1.5
+ ],
+ "A|ahead_plan|100": [
+  24,
+  2,
+  1.5
+ ],
+ "A|ahead_plan|250": [
+  24,
+  4,
+  3
+ ],
+ "A|ahead_seen|50": [
+  48,
+  2,
+  null
+ ],
+ "A|ahead_seen|100": [
+  null,
+  4,
+  null
+ ],
+ "A|ahead_seen|250": [
+  null,
+  4,
+  1.5
+ ],
+ "A|ahead_seen_end|50": [
+  12,
+  4,
+  3
+ ],
+ "A|ahead_seen_end|100": [
+  12,
+  2,
+  1.5
+ ],
+ "A|ahead_seen_end|250": [
+  null,
+  4,
+  0.7
+ ],
+ "A|ahead_seen_dino|50": [
+  6,
+  4,
+  3
+ ],
+ "A|ahead_seen_dino|100": [
+  6,
+  1,
+  0.7
+ ],
+ "A|ahead_seen_dino|250": [
+  null,
+  4,
+  3
+ ],
+ "A|ahead_nomem|50": [
+  null,
+  4,
+  3
+ ],
+ "A|ahead_nomem|100": [
+  48,
+  4,
+  3
+ ],
+ "A|ahead_nomem|250": [
+  null,
+  2,
+  null
+ ],
+ "A|pixels|50": [
+  0.3,
+  0.6
+ ],
+ "A|pixels|100": [
+  0.5,
+  1.0
+ ],
+ "A|pixels|250": [
+  0.5,
+  1.0
+ ],
+ "A|direct_own|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_own|100": [
+  0.3,
+  0.6
+ ],
+ "A|direct_own|250": [
+  0.3,
+  0.6
+ ],
+ "A|direct_wm|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_wm|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_wm|250": [
+  0.3,
+  0.6
+ ],
+ "A|direct_both|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_both|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_both|250": [
+  0.5,
+  1.0
+ ],
+ "A|direct_own_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_own_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_own_nomem|250": [
+  0.5,
+  1.0
+ ],
+ "A|direct_wm_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_wm_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_wm_nomem|250": [
+  0.3,
+  0.6
+ ],
+ "A|direct_both_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_both_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_both_nomem|250": [
+  0.5,
+  1.0
+ ],
+ "A|direct_hand|50": [
+  0.15,
+  0.3
+ ],
+ "A|direct_hand|100": [
+  0.15,
+  0.3
+ ],
+ "A|direct_hand|250": [
+  0.15,
+  0.3
+ ],
+ "A|direct_wmf|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_wmf|100": [
+  0.3,
+  0.6
+ ],
+ "A|direct_wmf|250": [
+  0.3,
+  0.6
+ ],
+ "A|direct_ownf|50": [
+  0.3,
+  0.6
+ ],
+ "A|direct_ownf|100": [
+  0.5,
+  1.0
+ ],
+ "A|direct_ownf|250": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead|50": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead|100": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead|250": [
+  0.5,
+  1.0
+ ],
+ "A|head_all|50": [
+  0.5,
+  1.0
+ ],
+ "A|head_all|100": [
+  0.5,
+  1.0
+ ],
+ "A|head_all|250": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead_nomem|50": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "A|head_ahead_nomem|250": [
+  0.5,
+  1.0
+ ],
+ "A|head_all_nomem|50": [
+  0.5,
+  1.0
+ ],
+ "A|head_all_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "A|head_all_nomem|250": [
+  0.5,
+  1.0
+ ],
+ "A|auto|50": [
+  0.3,
+  0.6
+ ],
+ "A|auto|100": [
+  0.3,
+  0.6
+ ],
+ "A|auto|250": [
+  0.3,
+  0.6
+ ],
+ "A|auto_plan|50": [
+  0.5,
+  1.0
+ ],
+ "A|auto_plan|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_plan|250": [
+  0.5,
+  1.0
+ ],
+ "A|auto_own|50": [
+  0.5,
+  1.0
+ ],
+ "A|auto_own|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_own|250": [
+  0.3,
+  0.6
+ ],
+ "A|auto_mem|50": [
+  0.3,
+  0.6
+ ],
+ "A|auto_mem|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_mem|250": [
+  0.3,
+  0.6
+ ],
+ "A|auto_ahead|50": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ahead|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ahead|250": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ownmem|50": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ownmem|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ownmem|250": [
+  0.3,
+  0.6
+ ],
+ "A|auto_ownahead|50": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ownahead|100": [
+  0.5,
+  1.0
+ ],
+ "A|auto_ownahead|250": [
+  0.3,
+  0.6
+ ],
+ "A|trees|50": [
+  0.3,
+  0.6
+ ],
+ "A|trees|100": [
+  0.5,
+  1.0
+ ],
+ "A|trees|250": [
+  0.5,
+  1.0
+ ],
+ "A|trees_aim|50": [
+  0.5,
+  1.0
+ ],
+ "A|trees_aim|100": [
+  0.5,
+  1.0
+ ],
+ "A|trees_aim|250": [
+  0.5,
+  1.0
+ ],
+ "A|site|50": [],
+ "A|site|100": [],
+ "A|site|250": [],
+ "A|site_aim|50": [],
+ "A|site_aim|100": [],
+ "A|site_aim|250": [],
+ "A|site_dials|50": [],
+ "A|site_dials|100": [],
+ "A|site_dials|250": [],
+ "A|site_z|50": [],
+ "A|site_z|100": [],
+ "A|site_z|250": [],
+ "A|rate|50": [
+  10
+ ],
+ "A|rate|100": [
+  0
+ ],
+ "A|rate|250": [
+  0
+ ],
+ "pick|A|world|50": "auto_ahead",
+ "pick|A|world|100": "auto_ahead",
+ "pick|A|world|250": "auto_ahead",
+ "pick|A|small|50": "dino_full",
+ "pick|A|small|100": "dino_full",
+ "pick|A|small|250": "dino_full",
+ "pick|A|rival|50": "auto_ownmem",
+ "pick|A|rival|100": "auto_ownmem",
+ "pick|A|rival|250": "auto_ownmem",
+ "pick|A|direct|50": "direct_own",
+ "pick|A|direct|100": "direct_own",
+ "pick|A|direct|250": "direct_own",
+ "pick|A|fused|50": "direct_ownf",
+ "pick|A|fused|100": "direct_ownf",
+ "pick|A|fused|250": "direct_ownf",
+ "pick|A|plain|50": "auto_own",
+ "pick|A|plain|100": "auto_own",
+ "pick|A|plain|250": "auto_own",
+ "pick|A|reader|50": "direct_ownf",
+ "pick|A|reader|100": "direct_ownf",
+ "pick|A|reader|250": "direct_ownf",
+ "pick|A|engineer|50": "site_aim",
+ "pick|A|engineer|100": "site_aim",
+ "pick|A|engineer|250": "site_aim",
+ "B|hand|50": [
+  null,
+  4,
+  1.5
+ ],
+ "B|hand|100": [
+  null,
+  4,
+  1.5
+ ],
+ "B|hand|250": [
+  null,
+  4,
+  1.5
+ ],
+ "B|plan|50": [
+  null,
+  2,
+  3
+ ],
+ "B|plan|100": [
+  null,
+  2,
+  3
+ ],
+ "B|plan|250": [
+  null,
+  2,
+  3
+ ],
+ "B|dino_crop|50": [
+  24,
+  2,
+  1.5
+ ],
+ "B|dino_crop|100": [
+  24,
+  2,
+  1.5
+ ],
+ "B|dino_crop|250": [
+  48,
+  2,
+  1.5
+ ],
+ "B|dino_full|50": [
+  24,
+  4,
+  3
+ ],
+ "B|dino_full|100": [
+  48,
+  4,
+  3
+ ],
+ "B|dino_full|250": [
+  48,
+  4,
+  3
+ ],
+ "B|now|50": [
+  12,
+  1,
+  null
+ ],
+ "B|now|100": [
+  24,
+  2,
+  1.5
+ ],
+ "B|now|250": [
+  48,
+  2,
+  1.5
+ ],
+ "B|ahead|50": [
+  48,
+  1,
+  0.7
+ ],
+ "B|ahead|100": [
+  48,
+  2,
+  1.5
+ ],
+ "B|ahead|250": [
+  null,
+  4,
+  1.5
+ ],
+ "B|ahead_end|50": [
+  24,
+  1,
+  0.7
+ ],
+ "B|ahead_end|100": [
+  null,
+  2,
+  0.7
+ ],
+ "B|ahead_end|250": [
+  null,
+  4,
+  1.5
+ ],
+ "B|ahead_plan|50": [
+  24,
+  2,
+  1.5
+ ],
+ "B|ahead_plan|100": [
+  48,
+  4,
+  3
+ ],
+ "B|ahead_plan|250": [
+  24,
+  4,
+  3
+ ],
+ "B|ahead_seen|50": [
+  48,
+  2,
+  null
+ ],
+ "B|ahead_seen|100": [
+  null,
+  2,
+  null
+ ],
+ "B|ahead_seen|250": [
+  null,
+  2,
+  null
+ ],
+ "B|ahead_seen_end|50": [
+  12,
+  1,
+  null
+ ],
+ "B|ahead_seen_end|100": [
+  null,
+  2,
+  null
+ ],
+ "B|ahead_seen_end|250": [
+  null,
+  2,
+  null
+ ],
+ "B|ahead_seen_dino|50": [
+  6,
+  1,
+  null
+ ],
+ "B|ahead_seen_dino|100": [
+  null,
+  2,
+  null
+ ],
+ "B|ahead_seen_dino|250": [
+  null,
+  4,
+  3
+ ],
+ "B|ahead_nomem|50": [
+  48,
+  1,
+  0.7
+ ],
+ "B|ahead_nomem|100": [
+  48,
+  2,
+  1.5
+ ],
+ "B|ahead_nomem|250": [
+  null,
+  4,
+  1.5
+ ],
+ "B|pixels|50": [
+  0.3,
+  0.6
+ ],
+ "B|pixels|100": [
+  0.3,
+  0.6
+ ],
+ "B|pixels|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own|100": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wm|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wm|100": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wm|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_both|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_both|100": [
+  0.3,
+  0.6
+ ],
+ "B|direct_both|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own_nomem|100": [
+  0.3,
+  0.6
+ ],
+ "B|direct_own_nomem|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wm_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wm_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "B|direct_wm_nomem|250": [
+  0.3,
+  0.6
+ ],
+ "B|direct_both_nomem|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_both_nomem|100": [
+  0.5,
+  1.0
+ ],
+ "B|direct_both_nomem|250": [
+  0.5,
+  1.0
+ ],
+ "B|direct_wmf|50": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wmf|100": [
+  0.3,
+  0.6
+ ],
+ "B|direct_wmf|250": [
+  0.3,
+  0.6
+ ],
+ "B|auto|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto|100": [
+  0.5,
+  1.0
+ ],
+ "B|auto|250": [
+  0.5,
+  1.0
+ ],
+ "B|auto_plan|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_plan|100": [
+  0.5,
+  1.0
+ ],
+ "B|auto_plan|250": [
+  0.5,
+  1.0
+ ],
+ "B|auto_own|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_own|100": [
+  0.3,
+  0.6
+ ],
+ "B|auto_own|250": [
+  0.3,
+  0.6
+ ],
+ "B|auto_mem|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_mem|100": [
+  0.5,
+  1.0
+ ],
+ "B|auto_mem|250": [
+  0.5,
+  1.0
+ ],
+ "B|auto_ahead|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ahead|100": [
+  0.5,
+  1.0
+ ],
+ "B|auto_ahead|250": [
+  0.5,
+  1.0
+ ],
+ "B|auto_ownmem|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ownmem|100": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ownmem|250": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ownahead|50": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ownahead|100": [
+  0.3,
+  0.6
+ ],
+ "B|auto_ownahead|250": [
+  0.3,
+  0.6
+ ],
+ "B|rate|50": [
+  10
+ ],
+ "B|rate|100": [
+  10
+ ],
+ "B|rate|250": [
+  10
+ ],
+ "pick|B|world|50": "auto_ahead",
+ "pick|B|world|100": "auto_ahead",
+ "pick|B|world|250": "auto_ahead",
+ "pick|B|small|50": "dino_full",
+ "pick|B|small|100": "dino_full",
+ "pick|B|small|250": "dino_full",
+ "pick|B|rival|50": "direct_own",
+ "pick|B|rival|100": "direct_own",
+ "pick|B|rival|250": "direct_own",
+ "pick|B|self|50": "auto_ownmem",
+ "pick|B|self|100": "auto_ownmem",
+ "pick|B|self|250": "auto_ownmem",
+ "pick|B|direct|50": "direct_own",
+ "pick|B|direct|100": "direct_own",
+ "pick|B|direct|250": "direct_own"
+}

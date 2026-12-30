@@ -6,6 +6,7 @@ plt.rcParams.update({"font.family": ["Liberation Sans", "DejaVu Sans"], "font.si
 read = lambda f: json.load(open(f"{SRC}/{f}.json")) if os.path.exists(f"{SRC}/{f}.json") else None; R, PH, LO, REAL = read("round1"), read("round2a_physics"), read("round2a_looks"), read("round2b_real")
 def title(fig, head, sub): fig.text(.02, .975, head, fontsize=14, weight="bold", va="top"); fig.text(.02, .975 - .30 / fig.get_figheight(), sub, fontsize=10.5, color=SOFT, va="top", linespacing=1.35)
 def save(fig, name): os.makedirs(OUT, exist_ok=True); fig.savefig(f"{OUT}/{name}.png", facecolor="white"); plt.close(fig)
+PART = lambda m: " (with the world model's site memory)" if m in ("auto_mem", "auto_ownmem") else ""                # say it when the best rival is partly the world model
 row = lambda D, key, n, i=0: [x for x in D["marks"][key]["rows"] if x.get("n") == n][i]
 
 
@@ -27,10 +28,10 @@ def known():
 
 def gains():
     """Every comparison that decides, with its interval."""
-    rows = [("Round 1: against the best rival, 50 attempts", row(R, "1 useful", 50)), ("the same, 100 attempts", row(R, "3 lasts", 100)), ("the same, 250 attempts", row(R, "lead at 250", 250)), ("against 21 exact measurements, 50", R["marks"]["4 beats an engineer with only local attempts"]["rows"][0]), ("direct network + forecast against its own twin, 50", R["marks"]["5 the forecast helps"]["rows"][0]), ("the same against the best direct network, 50", R["marks"]["5 the forecast helps"]["rows"][-1])]
+    rows = [("Round 1: against the best rival, 50 attempts", row(R, "1 useful", 50)), ("the same, 100 attempts", row(R, "3 lasts", 100)), ("the same, 250 attempts", row(R, "lead at 250", 250)), ("against 21 exact measurements, 50", R["marks"]["4 beats an engineer with only local attempts"]["rows"][0]), ("direct network + forecast against its own twin, 50", R["marks"]["5 the forecast helps"]["rows"][0]), *[("the same against the best direct network, 50", x) for x in R["marks"]["5 the forecast helps"]["rows"][1:]]]
     for n, D in (("Round 2: physics outside the training range, 50", PH), ("Round 2: looks outside the training range, 50", LO)): rows += [(n, row(D, "1 useful", 50))] if D else []
     fig, ax = plt.subplots(figsize=(9, 1.75 + .42 * len(rows))); h = fig.get_figheight(); fig.subplots_adjust(.40, .62 / h, .845, 1 - .98 / h); ax.grid(axis="x", color=GRID, lw=1); ax.axvline(0, color=SOFT, lw=1); ax.axvline(.005, color=SOFT, lw=1.5, dashes=(4, 2.7)); 
-    for i, (n, r) in enumerate(rows): ax.plot([r["low"], r["high"]], [i, i], color=BLUE, lw=2, solid_capstyle="round"); ax.plot(r["gain"], i, "o", color=BLUE, ms=9, mec="white", mew=2, zorder=3); ax.text(1.02, i, {"pass": "passes"}.get(r["state"], r["state"]), transform=ax.get_yaxis_transform(), va="center", fontsize=10)
+    for i, (n, r) in enumerate(rows): ax.plot([r["low"], r["high"]], [i, i], color=BLUE, lw=2, solid_capstyle="round"); ax.plot(r["gain"], i, "o", color=BLUE, ms=9, mec="white", mew=2, zorder=3); ax.text(1.02, i, "passes" if r["state"] == "pass" else "worse" if r["worse"] else r["state"], transform=ax.get_yaxis_transform(), va="center", fontsize=10)
     lo, hi = ax.get_xlim(); left = .005 - lo > .6 * (hi - lo); ax.text(.005, -.72, "least gain that counts, 0.005 " if left else " least gain that counts, 0.005", color=SOFT, fontsize=9.5, va="center", ha="right" if left else "left", bbox=dict(fc="white", ec="none", pad=1), zorder=2.5)
     ax.set_yticks(range(len(rows)), [n for n, _ in rows], color=INK, fontsize=10); ax.set_ylim(len(rows) - .5, -1.05); ax.set_xlabel("Gain in Brier score, with 95% interval over sites (right of zero: the world model is better)"); ax.xaxis.set_label_coords(.32, -.42 / (h - 1.6)); ax.spines["left"].set_visible(False)
     title(fig, "Does the world model beat the others?", "In simulation. A pass also needs each of the 3 trained models to stay above zero on its own."); save(fig, "gains")
@@ -42,7 +43,7 @@ def honesty():
     for ax, (n, D) in zip(axs[0], sets):
         ax.plot([0, 100], [0, 100], color=SOFT, lw=1.5, dashes=(4, 2.7)); ax.grid(color=GRID, lw=1); ax.set_title(n, loc="left", fontsize=11, color=INK)
         for m, c, z in ((D["marks"]["not a mark: honesty of others"]["rows"][0], ORANGE, 2), (D["marks"]["2 honest"]["rows"][0], BLUE, 3)):
-            b = np.array([s["bins"] for s in m["starts"]]); N = b[..., 0].sum(0); k = N >= 90; ax.plot(100 * (b[..., 1] * b[..., 0]).sum(0)[k] / N[k], 100 * (b[..., 2] * b[..., 0]).sum(0)[k] / N[k], color=c, lw=2, marker="o", ms=8, mec="white", mew=2, zorder=z, label="Best rival" if c == ORANGE else "World model")
+            b = np.array([s["bins"] for s in m["starts"]]); N = b[..., 0].sum(0); k = N >= 90; ax.plot(100 * (b[..., 1] * b[..., 0]).sum(0)[k] / N[k], 100 * (b[..., 2] * b[..., 0]).sum(0)[k] / N[k], color=c, lw=2, marker="o", ms=8, mec="white", mew=2, zorder=z, label="Best rival" + PART(m["m"]) if c == ORANGE else "World model")
         ax.set_xlim(0, 100); ax.set_ylim(0, 100); ax.set_aspect("equal"); ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0f}%"); ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%"); ax.set_xlabel("Stated odds of failing"); ax.set_xticks(range(0, 101, 25)); ax.set_yticks(range(25, 101, 25))
         if ax is not axs[0, 0]: ax.tick_params(labelleft=False)
     axs[0, 0].set_ylabel("True odds of failing"); axs[0, 0].text(76, 84, "honest", color=SOFT, fontsize=9.5, rotation=45, ha="center", va="center"); H, L = axs[0, 0].get_legend_handles_labels(); fig.legend(H[::-1], L[::-1], loc="upper left", bbox_to_anchor=(.012, .87), ncols=2, fontsize=10, handlelength=1.6, columnspacing=1.5)

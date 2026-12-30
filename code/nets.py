@@ -1,5 +1,5 @@
 """The world model (a small JEPA) and its direct rival.
-World model: picture -> hidden code z: 64 numbers from an eye of its own and 64 from a large frozen picture model (DINOv2, as in DINO-WM and V-JEPA 2-AC). From the code before the grab and the planned move it forecasts the code after closing (z1) and at the end (z2). No pictures are drawn and no labels are used.
+World model: picture -> hidden code z: 64 numbers from an eye of its own and 64 from a frozen picture model (the smallest DINOv2; DINO-WM and V-JEPA 2-AC also forecast the codes of a frozen model). From the code before the grab and the planned move it forecasts the code after closing (z1) and at the end (z2). No pictures are drawn and no labels are used.
 Memory: a reader turns past attempts at a site into one short code c that the forecast may use.
 Direct rival: the same parts and sizes, but it forecasts the failure odds themselves."""
 import torch, torch.nn as nn, torch.nn.functional as F

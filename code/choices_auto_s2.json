@@ -1,0 +1,54 @@
+{
+ "labelA|50": [
+  3,
+  3,
+  4,
+  null
+ ],
+ "labelB|50": [
+  3,
+  3,
+  4,
+  null
+ ],
+ "labelA|100": [
+  3,
+  3,
+  4,
+  null
+ ],
+ "labelB|100": [
+  3,
+  3,
+  4,
+  null
+ ],
+ "labelA|250": [
+  3,
+  3,
+  2,
+  null
+ ],
+ "labelB|250": [
+  3,
+  12,
+  2,
+  null
+ ],
+ "stop|auto": [
+  1200,
+  600
+ ],
+ "stop|auto_plan": [
+  600,
+  200
+ ],
+ "stop|auto_mem": [
+  1200,
+  600
+ ],
+ "stop|auto_ahead": [
+  300,
+  200
+ ]
+}

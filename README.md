@@ -4,7 +4,7 @@ A world model that answers a set question about the future, such as 'will this t
 
 | | |
 |---|---|
-| Status | Started: plan and code written, nothing tested yet |
+| Status | Plan frozen on 30 December 2026, round 1 is running |
 | Has anyone done it? | Nearly |
 | Score after checking | 2 out of 5 |
 | How it could be tested | Small simulated test on the MacBook (first guess) |

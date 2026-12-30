@@ -69,8 +69,8 @@ def job(a):
 
 def settings(m): return [(k, a, l) for k in FEW[m] for a, l in GRID] if m in FEW else PLATT if m in BIG else [(p,) for p in PULL] if m == "rate" else [()]
 def models():
-    """The checksum of every trained model in $RUN, so that nobody can train them again after freezing without it showing. python -c "import score; open('models.sha256', 'w').write(score.models())" """
-    return "".join(f"{hashlib.sha256(open(f'{RUN}/{f}', 'rb').read()).hexdigest()}  {f}\n" for f in sorted(os.listdir(RUN)) if f.endswith(".pt") or f == "dino_pca.npz")
+    """The checksum of every trained model in $RUN and of the tables made with them, so that nobody can train them again after freezing without it showing. python -c "import score; open('models.sha256', 'w').write(score.models())" """
+    return "".join(f"{hashlib.sha256(open(f'{RUN}/{f}', 'rb').read()).hexdigest()}  {f}\n" for f in sorted(os.listdir(RUN)) if f.endswith(".pt") or f == "dino_pca.npz" or f.startswith("table_s"))
 def guard(out, mark="Frozen", choices=("models.sha256", "choices.json", "choices_auto_own.json", "choices_auto_fused.json", *(f"choices_auto_s{k}.json" for k in (0, 1, 2)))):
     """Stops unless the plan is frozen and committed, the choices are the ones of that commit, and these sites were never opened before. Returns the commit."""
     def git(*a):

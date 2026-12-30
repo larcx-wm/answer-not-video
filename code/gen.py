@@ -6,7 +6,7 @@ import sys, os, time, numpy as np
 from multiprocessing import Pool
 import sim, film
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video"))
-SEED = dict(train=1_000_000, practice=2_000_000, test=3_000_000, physics=7_000_000, looks=8_000_000); OUT = dict(physics=sim.PHYSICS, looks=sim.LOOKS)
+SEED = dict(train=1_000_000, practice=2_000_000, test=13_000_000, physics=17_000_000, looks=18_000_000); OUT = dict(physics=sim.PHYSICS, looks=sim.LOOKS)
 F = None
 
 

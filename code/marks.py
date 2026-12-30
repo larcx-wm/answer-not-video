@@ -47,6 +47,7 @@ def all_marks(path):
     r["not a mark: the direct network's eye against the world model's code"] = [M.beats("direct_own", "direct_wm", n) for n in (50, 100, 250)]
     r["not a mark: engineer with the logs"] = [M.beats(w("world", n), w("engineer", n), n) for n in (50, 100, 250)] + [M.beats(w("reader", n), w("engineer", n), n) for n in (50, 100, 250)]
     r["not a mark: the same trick with and without the forecast"] = [M.beats(a, b, n) for a, b in TRICK.items() for n in (50, 100, 250)]
+    r["not a mark: the world model's site memory as an extra input"] = [M.beats(a, b, n) for a, b in (("auto_mem", "auto"), ("auto_ownmem", "auto_own")) for n in (50, 100, 250)]      # the second pair also differs in how the eye was trained: together with the version that gets the forecast, or on its own
     r["not a mark: exact measurements"] = [M.beats(w("world", n), "hand", n) for n in (100, 250)]
     r["not a mark: the best rival against the methods of mark 4"] = [M.beats(w("rival", 50), b, 50) for b in ("hand", "rate") if b != w("rival", 50)]
     r["not a mark: is the memory used"] = [M.beats("headraw", "wrong", 50), M.beats("ahead", "ahead_nomem", 50)]
@@ -62,7 +63,7 @@ def verdict(r, physics, looks, honest_physics, honest_looks, real):
     return "holds" if all(s[k] == "pass" for k in s if k[0] in "345l") and physics == looks == honest_physics == honest_looks == "pass" and real != "disagrees" else "mixed"
 
 
-PARTLY = dict(auto_mem=" That rival uses the world model's code of the picture and its site memory.", auto_ownmem=" That rival uses the world model's site memory, with an eye of its own.", auto=" That rival uses the world model's code of the picture.", now=" That rival uses the world model's code of the picture.")
+PARTLY = dict(auto_mem=" That rival uses the world model's code of the picture and its site memory.", auto_ownmem=" That rival uses the world model's site memory. It trained its own eye, together with the version that also gets the forecast.", auto=" That rival uses the world model's code of the picture.", now=" That rival uses the world model's code of the picture.")
 SAYS = {"pass": "better by enough", "unclear": "not shown to be better by enough", "no useful gain": "no useful gain"}
 def word(x): return ("worse" if x["gain"] <= -MARGIN else "slightly worse, by less than counts") if x["worse"] else "about equal" if x["low"] > -MARGIN and x["high"] < MARGIN else SAYS[x["state"]]
 def told(what, x): return f"{what}: {word(x)} ({x['a']} against {x['b']}, {x['n']} attempts: {x['gain']:+.4f} [{x['low']:+.4f}, {x['high']:+.4f}])."
