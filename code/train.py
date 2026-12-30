@@ -8,7 +8,7 @@ memory   the site memory and the forecast that uses it, on the fixed codes, no l
 direct   the direct network with a memory of labelled local attempts. source = own (its own eye), wm (the world model's code), both, hand (exact measurements), or
          wmf: exactly the same as wm, but the asked grab also comes with the world model's forecast. ownf: exactly the same as own, with that forecast.
 head     turns the forecast into odds with the other sites' labels. The world model stays fixed.
-autoeye  the rival "label the logs yourself" with an eye of its own, on the labels that start 0 of auto.py made. source = the split
+autoeye  the rival "label the logs yourself" with an eye of its own, on the labels that start 0 of auto.py made. source = the split, and on the practice sites a fourth word: how many steps
 
 wmf and head learn from forecasts for sites that the forecaster was not trained on (the half models). At new sites the average of all three is used.
 Every network after the eyes is trained with each number of steps in LENGTHS, the same list for the world model's side and its rivals, and the version that does best on
@@ -17,7 +17,7 @@ import os, sys, json, time, numpy as np, torch, torch.nn.functional as F
 from nets import *
 
 RUN = os.environ.get("RUN", os.path.expanduser("~/larcx-wm/_run/answer-not-video"))
-STEPS = dict(eye=5000, pixels=5000, autoeye=3500)
+STEPS = dict(eye=5000, pixels=5000)
 LENGTHS = dict(memory=(1000, 2000, 4000), direct=(400, 800, 1600), head=(400, 800, 1600))
 VIEWS = 4
 K, W, B = 200, 48, 256                                   # attempts that can be remembered, sites per step, attempts per step for the eyes
@@ -192,17 +192,17 @@ def codes(src):
     np.save(f"{RUN}/{name}_{q}_{tag}.npy", o if q == "train" else o[0]); log(src, "saved", o.shape)
 
 
-def autoeye(n):
-    """Picture before the grab + plan -> failed or not, for the labels that auto.py guessed from local attempts. One output per scored site, question and pick."""
+def autoeye(n, last):
+    """Picture before the grab + plan -> failed or not, for the labels that auto.py guessed from local attempts. One output per scored site, question and pick. n steps, stopped after step `last`."""
     G = np.load(f"{RUN}/auto_labels_{src}.npy", mmap_mode="r"); G = G.reshape(len(G), -1); I = pictures("train").reshape(-1, 3, 64, 64, 3); p = P.flatten(0, 1); D = np.load(f"{RUN}/{src}.npz"); Q, PQ = pictures(src), plan_in(T(D["plan"])); e, f = Eye().to(dev), Trunk(DZ, G.shape[1], 0).to(dev); ps, o, sch = adam([*e.parameters(), *f.parameters()], 1e-3, n); o.param_groups[0]["weight_decay"] = .05; none = lambda k: torch.zeros(k, 0, device=dev)
-    keep = []; at = [n * k // 7 for k in range(1, 8)]; cf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "choices_auto_own.json"); last = n if src == "practice" else at[json.load(open(cf))["stop"]]      # new sites: only up to the moment chosen on the practice sites
+    keep = []; at = [n * k // 7 for k in range(1, 8)]
     for it in range(1, last + 1):
         i = np.random.randint(len(I), size=2 * B); z = e(coloured(shifted(grab(I, i, 0)))); step(bce(f(z, p[i], none(2 * B)), T(G[np.sort(i)])[torch.from_numpy(np.argsort(np.argsort(i))).to(dev)]), ps, o, sch)
         if it in at:
             e.eval(); f.eval()
             with torch.no_grad(): keep.append(np.stack([f(e(torch.from_numpy(np.array(Q[s, :, 0])).to(dev)), PQ[s], none(PQ.shape[1])).view(PQ.shape[1], 2, -1, len(Q))[..., s].cpu().numpy() for s in range(len(Q))]))
             e.train(); f.train(); log(it, "of", n)
-    np.savez(f"{RUN}/autoeye_{src}_{tag}.npz", at=np.array(at), odds=np.stack(keep).astype(np.float32))                                 # moments x sites x attempts x questions x picks
+    np.savez(f"{RUN}/autoeye_{src}_{tag}_{n}.npz", at=np.array(at[:len(keep)]), odds=np.stack(keep).astype(np.float32))                                 # moments x sites x attempts x questions x picks
 
 
 def half_of(h): a = in_a(seed, len(Y)); return a if h == "a" else ~a
@@ -213,5 +213,6 @@ if __name__ == "__main__":
     stage = sys.argv[1]; src = sys.argv[3] if len(sys.argv) > 3 else ""; seed = int(sys.argv[2]); tag = f"s{seed}"; t0 = time.time(); log = lambda *a: print(f"[{stage} {tag} {src}] {time.time() - t0:5.0f}s", *a, flush=True); again(10 * ["eye", "memory", "pixels", "direct", "head", "codes", "autoeye"].index(stage) )
     if stage == "codes": codes(src); sys.exit()
     D, V = np.load(f"{RUN}/train.npz"), np.load(f"{RUN}/practice.npz"); NV = int(V["NA"]); P, Y, PV, YV = plan_in(T(D["plan"])), T(D["fail"]), plan_in(T(V["plan"][:, :NV])), T(V["fail"])
-    if stage in STEPS: dict(eye=eye, pixels=pixels, autoeye=autoeye)[stage](int(os.environ.get("STEPS", STEPS[stage])))
+    if stage in STEPS: dict(eye=eye, pixels=pixels)[stage](int(os.environ.get("STEPS", STEPS[stage])))
+    elif stage == "autoeye": autoeye(*[int(sys.argv[4])] * 2) if src == "practice" else autoeye(*json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "choices_auto_own.json")))["stop"])      # new sites: the length and the moment chosen on the practice sites
     else: dict(memory=memory, direct=direct, head=head)[stage]()

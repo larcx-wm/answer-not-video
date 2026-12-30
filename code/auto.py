@@ -29,11 +29,14 @@ end_train = lambda b: ending("train", b).reshape(ZT.shape[0] * ZT.shape[1], -1)
 
 
 if sys.argv[3:] == ["own"]:                                                               # collect the version with an eye of its own
-    A = [np.load(f"{RUN}/autoeye_{q}_s{s}.npz") for s in ([9] if seed == 9 else (0, 1, 2))]; od = sum(a["odds"] for a in A) / len(A); cf = f"{HERE}/choices_auto_own.json"; mask = lambda j: ~np.isin(np.arange(NA)[None] + 1000 * np.arange(S)[:, None], j + 1000 * np.arange(S)[:, None])
-    if q == "practice":                                                                      # when to stop: judged on labelled practice attempts that were not among the local ones
-        def late(h, u, c, n, r): j = pick(S, n, r); p = platt(od[h][np.arange(S)[:, None], j, u, c].astype(float), Y[u][np.arange(S)[:, None], j], od[h, :, :NA, u, c].astype(float), .3, .6); return ((p - Y[u][:, :NA]) ** 2)[mask(j)].mean()
-        sc = [np.mean([late(h, u, c, n, r) for u in (0, 1) for c, (n, r) in enumerate(NS) if n < 250]) for h in range(len(od))]; json.dump(dict(stop=int(np.argmin(sc)), tried=[float(x) for x in sc]), open(cf, "w"), indent=1); log("own eye, by moment", dict(zip(A[0]["at"].tolist(), np.round(sc, 4).tolist())))
-    v = od[json.load(open(cf))["stop"]]; np.savez(f"{RUN}/auto_own_{q}.npz", **{f"auto_own{'B' * u}|{n}|{r}|{part}": v[:, :, u, c][rows, a] for u in (0, 1) for c, (n, r) in enumerate(NS) for part, a in (("q", np.tile(np.arange(NA, N), (S, 1))), ("l", pick(S, n, r)))}); log("saved"); sys.exit()
+    starts = [9] if seed == 9 else [0, 1, 2]; cf = f"{HERE}/choices_auto_own.json"; mask = lambda j: ~np.isin(np.arange(NA)[None] + 1000 * np.arange(S)[:, None], j + 1000 * np.arange(S)[:, None])
+    def own(n): A = [np.load(f"{RUN}/autoeye_{q}_s{s}_{n}.npz") for s in starts]; return A[0]["at"].tolist(), sum(a["odds"] for a in A) / len(A)
+    if q == "practice":                                                                      # how many steps, and when to stop: judged on labelled practice attempts that were not among the local ones
+        def late(o, u, c, n, r): j = pick(S, n, r); p = platt(o[rows, j, u, c].astype(float), Y[u][rows, j], o[:, :NA, u, c].astype(float), .3, .6); return ((p - Y[u][:, :NA]) ** 2)[mask(j)].mean()
+        tried = {}
+        for n in sorted(int(f.split("_")[-1][:-4]) for f in os.listdir(RUN) if f.startswith(f"autoeye_{q}_s{starts[0]}_")): at, od = own(n); tried |= {(n, i): float(np.mean([late(o, u, c, m, r) for u in (0, 1) for c, (m, r) in enumerate(NS) if m < 250])) for i, o in zip(at, od)}; log("own eye,", n, "steps, by moment", {i: round(tried[n, i], 4) for i in at})
+        json.dump(dict(stop=min(tried, key=tried.get), tried=[[*k, v] for k, v in tried.items()]), open(cf, "w"), indent=1)
+    n, i = json.load(open(cf))["stop"]; at, od = own(n); v = od[at.index(i)]; np.savez(f"{RUN}/auto_own_{q}.npz", **{f"auto_own{'B' * u}|{n}|{r}|{part}": v[:, :, u, c][rows, a] for u in (0, 1) for c, (n, r) in enumerate(NS) for part, a in (("q", np.tile(np.arange(NA, N), (S, 1))), ("l", pick(S, n, r)))}); log("saved", n, "steps, stopped at", i); sys.exit()
 
 
 def gpc(*a):

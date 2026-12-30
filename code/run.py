@@ -26,8 +26,10 @@ else:
         if new:
             for c in "zx": job(f"{c}_{what}_{s}", f"train.py codes {s} {c}_{what}", f"dino_all_{what}"); codes.append(f"{c}_{what}_{s}")
         job(f"look_{what}_{s}", f"look.py {what} {s}", *codes); job(f"auto_{what}_{s}", f"auto.py {what} {s}", f"look_{what}_{s}")
-    for s in (0, 1, 2): job(f"autoeye_{what}_{s}", f"train.py autoeye {s} {what}", f"auto_{what}_0")
-    job(f"auto_own_{what}", f"auto.py {what} 0 own", *[f"autoeye_{what}_{s}" for s in (0, 1, 2)])
+    own = [f"_{n}" for n in (14000, 7000, 3500, 1750)] if not new else [""]                 # the rival with its own eye: four lengths on the practice sites, elsewhere the chosen one
+    for n in own:
+        for s in (0, 1, 2): job(f"autoeye_{what}_{s}{n}", f"train.py autoeye {s} {what} {n[1:]}", f"auto_{what}_0")
+    job(f"auto_own_{what}", f"auto.py {what} 0 own", *[f"autoeye_{what}_{s}{n}" for s in (0, 1, 2) for n in own])
     job(f"engineer_{what}", f"engineer.py {what}", *([f"z_{what}_{s}" for s in (0, 1, 2)] if new else []))
 done = lambda n: os.path.exists(f"{LOG}/{n}.done"); going = {}; bad = set(); elsewhere = [e for e in os.environ.get("ELSEWHERE", "").split(",") if e]      # ELSEWHERE: jobs already started by hand; they count as busy until their .done file appears
 while True:
