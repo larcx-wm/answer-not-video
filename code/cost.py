@@ -4,7 +4,7 @@ All start with the codes of the local pictures. Then
 rival 3                                  a small classifier learns what failing looks like, labels the 76,800 recordings, and three networks with one output are trained on them for as many steps as were chosen on the practice sites
 the world model on top of rival 3        the same, and every training attempt is forecast too
 the world model, small classifier        its memory reads the attempts, it forecasts the grab, and a small classifier is fitted to the attempts
-Writes results/cost.json."""
+Writes results/cost.json. "cost.py more" (added after everything was scored) times the rival without any part of the world model, and the world model's version without the forecast. Writes results/cost_more.json."""
 import os, sys, json, time, numpy as np, torch
 torch.set_num_threads(1)
 from transformers import AutoModel
@@ -48,6 +48,7 @@ def own_eye(who, name, N=20):
         step(F.binary_cross_entropy_with_logits(f(torch.cat([z, x[:, :2 * DW]], -1) if ahead else z, p[i], x[:, 2 * DW:] if more else none)[..., 0], g[i]), ps, o, sch)
     clock[f"{who}: train three eyes with their networks ({name}, {stop} steps, one timed on {N})"] = round((time.time() - t) * 3 * stop / N, 1)
 rival, world = ch["pick|A|rival|50"], ch["pick|A|world|50"]; OWN = ("auto_own", "auto_ownmem", "auto_ownahead"); assert rival in ("auto", "auto_plan", "auto_mem", *OWN[:2]) and (not world.startswith("auto") or world in ("auto_ahead", OWN[2]))
-for who, name in (("rival 3", rival), ("world model as extra input of rival 3", world)):
+MORE = sys.argv[1:] == ["more"]
+for who, name in (("rival without any part of the world model", "auto_own"), ("world model without the forecast", "auto_mem")) if MORE else (("rival 3", rival), ("world model as extra input of rival 3", world)):
     if name.startswith("auto"): (own_eye if name in OWN else three)(who, name)
-print(json.dumps(clock, indent=1)); os.makedirs(f"{HERE}/../results", exist_ok=True); json.dump(clock, open(f"{HERE}/../results/cost.json", "w"), indent=1)
+print(json.dumps(clock, indent=1)); os.makedirs(f"{HERE}/../results", exist_ok=True); json.dump(clock, open(f"{HERE}/../results/cost{'_more' * MORE}.json", "w"), indent=1)
