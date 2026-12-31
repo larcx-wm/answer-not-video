@@ -1,0 +1,25 @@
+{
+ "verdict": "fails",
+ "why": [
+  "mark 1 was not passed: worse",
+  "at 250 attempts: worse",
+  "no useful gain on either set of sites outside the training range"
+ ],
+ "physics": "no useful gain",
+ "looks": "no useful gain",
+ "honest_physics": "pass",
+ "honest_looks": "pass",
+ "real": "too weak to say",
+ "say": [
+  "Against the best rival with only local labels: worse (auto_ahead against auto_ownmem, 50 attempts: -0.0142 [-0.0166, -0.0118]). That rival uses the world model's site memory. It trained its own eye, together with the version that also gets the forecast.",
+  "Against small classifiers on the local attempts only: better by enough (auto_ahead against dino_full, 50 attempts: +0.0141 [+0.0114, +0.0169]).",
+  "Against rivals that answer without any part of the world model: about equal (auto_ahead against auto_own, 50 attempts: -0.0016 [-0.0039, +0.0007]).",
+  "'Label the logs yourself' with the forecast against the same without it: slightly worse, by less than counts (auto_ahead against auto_mem, 50 attempts: -0.0017 [-0.0030, -0.0005]).",
+  "With everyone's labels, the forecast added to an otherwise identical network on its own eye: slightly worse, by less than counts (direct_ownf against direct_own, 50 attempts: -0.0048 [-0.0059, -0.0038]).",
+  "With everyone's labels, the forecast added to an otherwise identical network on the world model's code: better by enough (direct_wmf against direct_wm, 50 attempts: +0.0067 [+0.0053, +0.0082]).",
+  "The odds of the world model were honest on new sites like the training sites, honest with physics outside the training range, honest with looks outside it (mark 2). The same test on new sites like the training sites was also passed by: auto_ownmem, direct_own, direct_ownf, hand, site_aim, rate.",
+  "An ordinary network with the same logs was not shown to be worse.",
+  "An engineer with the logs was better.",
+  "On real robots the forecast was not shown to help."
+ ]
+}

@@ -209,3 +209,5 @@ Frozen 2b: 2026-12-30 13:18 UTC
 - 30 December 2026, 17:12 UTC, after round 1 was scored and before any site of round 2 was. No rule, choice, model or mark changed.
   - One label in a chart is fixed. It called every loss "worse", but this plan keeps that word for losses of at least 0.005. A smaller loss now reads "slightly worse", as in the opening sentences.
   - `code/afterwards.py` is new. It works out how many failures are caught when a person takes over the riskiest fifth of the grabs, and how far the stated odds are off on an average grab. Both were thought of after the scoring, only to put the result in plain words. They decide nothing, and the results say so.
+- 31 December 2026, 00:32 UTC, after everything was scored. No rule, choice, model or mark changed.
+  - Rounds 2a and 2b were scored once each, in the order of this plan. The verdict comes from the frozen rule: `results/verdict.json`.

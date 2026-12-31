@@ -1,0 +1,7 @@
+{
+ "codes of the local pictures, all methods": 5.97,
+ "world model with a small classifier: forecast and classifier": 0.19,
+ "label the recordings, rival 3 and the world model on top of it": 0.16,
+ "rival 3: train three eyes with their networks (auto_ownmem, 4000 steps, one timed on 20)": 11400.8,
+ "world model as extra input of rival 3: train three networks (auto_ahead, 267 steps, timed on 60)": 139.1
+}
